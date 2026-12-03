@@ -1,0 +1,12 @@
+{
+  "paired_voters": 4,
+  "rows": [
+    { "option_id": 101, "voters": 3 },
+    { "option_id": 102, "voters": 1 }
+  ],
+  "columns": [
+    { "option_id": 104, "voters": 2 },
+    { "option_id": 105, "voters": 3 }
+  ],
+  "counts": [[1, 3], [1, 0]]
+}

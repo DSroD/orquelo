@@ -3,7 +3,8 @@
 ;; Each is (name deps request me path-arg ...) -> response, declared with define-endpoint; `me` is the
 ;; logged-in user.
 (require racket/contract/base racket/match racket/string web-server/http
-         "../qa.rkt" "../db/qa.rkt" "../auth/access.rkt" "../config.rkt" "../db/repo.rkt" "../db/vote-export.rkt" "../domain.rkt" "../export.rkt" "../live/hub.rkt"
+         "../qa.rkt" "../db/qa.rkt" "../auth/access.rkt" "../config.rkt" "../db/repo.rkt"
+         "../db/poll-analysis.rkt" "../db/vote-export.rkt" "../domain.rkt" "../export.rkt" "../live/hub.rkt"
          "../live/load.rkt" "../live/state.rkt" "../metrics/app.rkt" "../pdf.rkt" "../results.rkt" "../storage/store.rkt" "../uploads.rkt"
          "archive.rkt" "deck-ops.rkt" "deps.rkt" "endpoint.rkt" "inputs.rkt" "json.rkt" "lookup.rkt" "sse.rkt" "validate.rkt")
 (provide (contract-out
@@ -39,6 +40,8 @@
           [stream-moderator user-handler/code/c]
           [export-csv user-handler/code/c]
           [session-results* user-handler/code/c]
+          [filter-results (-> deps? request? user? string? id/c id/c response?)]
+          [compare-results (-> deps? request? user? string? id/c id/c response?)]
           [results-csv user-handler/code/c]
           [set-deck-qa* user-handler/id/c]
           [set-qa-open* user-handler/code/c]
@@ -389,6 +392,31 @@
   #:need [s (session me code #:can results)] [p (presentation-of s)]
   (json-response (hash-set (session-results->jsexpr (session-results-of d s p)) 'qa
                            (qa-results->jsexpr (get-qa (db d) (session-id s))))))
+
+;; Session -> Void
+;; analysis is available when the session's ballots are final
+(define (require-ended! s)
+  (unless (session-ended-at s)
+    (api-error! 409 "session_not_ended" "analysis is available after the session ends")))
+
+;; Deps Request User String Id Id -> Response
+;; summarizes how voters who chose one answer responded to other runs
+(define-endpoint (filter-results d req me code run-id option-id)
+  #:need [s (session me code #:can results)]
+  (require-ended! s)
+  (json-response (answer-filter->jsexpr
+                  (or (filter-answers (db d) (session-id s) run-id option-id)
+                      (not-found! "run or answer not found")))))
+
+;; Deps Request User String Id Id -> Response
+;; compares final answer selections between two runs of this session
+(define-endpoint (compare-results d req me code row-run column-run)
+  #:need [s (session me code #:can results)]
+  (require-ended! s)
+  (when (= row-run column-run) (invalid! 'column_run_id "choose two distinct runs"))
+  (json-response (comparison->jsexpr
+                  (or (compare-runs (db d) (session-id s) row-run column-run)
+                      (not-found! "run not found")))))
 
 (define-endpoint (results-csv d req me code)
   #:need [s (session me code #:can results)] [p (presentation-of s)]

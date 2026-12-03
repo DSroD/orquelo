@@ -172,6 +172,8 @@ The access needed is in brackets: view, edit, moderate, results, copy, owner.
 | `GET /api/sessions/:code/stream` [moderate or edit] | – | SSE, moderator or restricted editor projection. Ended sessions still stream a single snapshot and then `ended` |
 | `GET /api/sessions/:code/export.csv` [results] | – | `200 text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="orquelo-<code>.csv"`. Works for ended sessions |
 | `GET /api/sessions/:code/results` [results] | – | `200 SessionResults` (see below). Works for ended sessions. Peak audiences are stored every 10 s and at run boundaries and session end, so a live session's peaks lag by up to 10 s · 404 |
+| `GET /api/sessions/:code/results/filter/:run_id/:option_id` [results] | – | `200 AnswerFilterResults` (see below) · 404 for a missing run or option or one outside the requested run/session · 409 `session_not_ended` |
+| `GET /api/sessions/:code/results/compare/:row_run_id/:column_run_id` [results] | – | `200 PollComparisonResults` (see below) · 404 for a missing or foreign run · 409 `session_not_ended` · 422 `column_run_id` when the two IDs are equal |
 | `GET /api/sessions/:code/qa.csv` [results] | – | `200 text/csv; charset=utf-8`, filename `orquelo-<code>-qa.csv`; columns `question_id,question,status,created_at,updated_at`. Includes every status, no participant identifiers; works after session end |
 | `GET /api/sessions/:code/results.csv` [results] | – | `200 text/csv; charset=utf-8`, `Content-Disposition: attachment; filename="orquelo-<code>-results.csv"`. One row per run and option, zero counts included; columns `session_code, session_label, presentation_title, run_id, opened_at, closed_at, poll_id, slide, question, kind, option_idx, option_label, count, percent, total_voters, peak_audience, participation, median_seconds_to_vote`. Works for ended sessions · 404 |
 
@@ -194,6 +196,28 @@ All `/api/sessions/:code/*` mutations on an ended session → 410.
 - `median_seconds_to_vote` is the median seconds from the run opening to a voter's first vote; changing a vote does not move it.
 - `changed_votes` / `changed_voters`: answers changed to a different option set, and the voters who did so.
 - Any `|null` field is `null` when unknown: sessions and votes from before engagement tracking, runs without a peak or without votes.
+
+### Session poll analysis
+
+Both endpoints use the final ballots of an ended session. IDs refer to run snapshots. Use `SessionResults` for questions, labels, and authored positions.
+
+`AnswerFilterResults` (fixture `answer-filter-results.json`):
+```
+{group_size, runs: [{run_id, group_voters, overall_voters,
+                    options: [{option_id, group_count, overall_count}]}]}
+```
+
+- The group consists of voters who selected the source answer, including voters who selected it alongside other answers. The response includes all other runs and also includes the source run if it is multi-choice, so the caller can show which answers were chosen together. Runs appear oldest first with every option in authored order, including zero counts.
+- Use `group_voters` and `overall_voters` for the two sets of answer shares. Each counts only voters who answered that run. Use `group_size` to show how many members of the group answered.
+
+`PollComparisonResults` (fixture `poll-comparison-results.json`):
+```
+{paired_voters, rows: [{option_id, voters}], columns: [{option_id, voters}],
+ counts: [[count]]}
+```
+
+- `paired_voters` counts voters who answered both runs. The axes contain all options in authored order. Each axis option's `voters` counts paired respondents who chose that option.
+- `counts[i][j]` counts paired respondents who chose both `rows[i]` and `columns[j]`. Divide by `rows[i].voters` for a row percentage when that denominator is positive. Multi-choice column answers may produce row percentages that add up to more than 100%.
 
 ### Stage, overlays and runs
 What the screen shows is exactly the **stage**: `{slide, overlay}`, the slide in the background (always rendered) and at most one overlay on top. An overlay is a sum type, tagged by `type`:

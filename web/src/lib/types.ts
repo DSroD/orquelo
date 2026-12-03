@@ -129,6 +129,21 @@ export interface SessionResults {
   runs: RunResult[]; // oldest first
 }
 
+// Ended-session analysis (docs/api.md)
+export interface AnswerFilterResults {
+  group_size: number;
+  runs: {
+    run_id: number; group_voters: number; overall_voters: number;
+    options: { option_id: number; group_count: number; overall_count: number }[];
+  }[];
+}
+export interface PollComparisonResults {
+  paired_voters: number;
+  rows: { option_id: number; voters: number }[];
+  columns: { option_id: number; voters: number }[];
+  counts: number[][];
+}
+
 // OAuth consent and connected apps (docs/api.md)
 export interface OAuthClient { name: string; host: string | null; uri: string | null; verified: boolean }
 export interface OAuthScope { name: string; description: string; requested: boolean }

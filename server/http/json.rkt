@@ -2,7 +2,8 @@
 ;; The HTTP edge: JSON responses, API errors, request-body parsing, and the explicit
 ;; struct -> jsexpr encoders (the only place domain data becomes hashes).
 (require racket/contract/base racket/match racket/list racket/port racket/format json net/url web-server/http
-         (prefix-in o: "../oauth/data.rkt") "../domain.rkt" "../qa.rkt" "../live/snapshot.rkt" "../results.rkt")
+         (prefix-in o: "../oauth/data.rkt") "../domain.rkt" "../domain/poll-analysis.rkt"
+         "../qa.rkt" "../live/snapshot.rkt" "../results.rkt")
 (provide (contract-out
           [struct (exn:api exn:fail) ([message string?] [continuation-marks continuation-mark-set?] [status natural-number/c] [code string?] [field (or/c string? #f)])]
           [api-error! (->* (natural-number/c string? string?) ((or/c string? #f)) none/c)]
@@ -27,6 +28,8 @@
           [session-info->jsexpr (-> presentation? session? jsexpr?)]
           [vote-receipt->jsexpr (-> id/c (listof id/c) jsexpr?)]
           [session-results->jsexpr (-> session-results? jsexpr?)]
+          [answer-filter->jsexpr (-> answer-filter? jsexpr?)]
+          [comparison->jsexpr (-> comparison? jsexpr?)]
           [snapshot->jsexpr (-> snapshot? jsexpr?)]
           [pending-info->jsexpr (-> o:pending-info? (listof (cons/c string? string?)) jsexpr?)]
           [grant-info->jsexpr (-> o:grant-info? jsexpr?)]
@@ -323,6 +326,37 @@
                            'changed_voters (or-null (results-totals-changed-voters t)))
           'runs (map run-result->jsexpr runs) 'qa (hasheq 'enabled #f 'questions '())))
 
+;; FilteredOption -> JSExpr
+;; encodes the group and overall counts for one answer
+(define (filtered-option->jsexpr o)
+  (match-define (filtered-option id group-count overall-count) o)
+  (hasheq 'option_id id 'group_count group-count 'overall_count overall-count))
+
+;; FilteredRun -> JSExpr
+;; encodes one target run with its own denominators
+(define (filtered-run->jsexpr r)
+  (match-define (filtered-run id group-voters overall-voters options) r)
+  (hasheq 'run_id id 'group_voters group-voters 'overall_voters overall-voters
+          'options (map filtered-option->jsexpr options)))
+
+;; AnswerFilter -> JSExpr
+;; encodes the size of the matching group and its results across target runs
+(define (answer-filter->jsexpr result)
+  (hasheq 'group_size (answer-filter-group-size result)
+          'runs (map filtered-run->jsexpr (answer-filter-runs result))))
+
+;; ComparedOption -> JSExpr
+;; encodes an axis option and its paired respondent count
+(define (compared-option->jsexpr o)
+  (hasheq 'option_id (compared-option-id o) 'voters (compared-option-voters o)))
+
+;; Comparison -> JSExpr
+;; encodes axes and pair counts, with every cell in axis order
+(define (comparison->jsexpr result)
+  (match-define (comparison paired rows columns counts) result)
+  (hasheq 'paired_voters paired 'rows (map compared-option->jsexpr rows)
+          'columns (map compared-option->jsexpr columns) 'counts counts))
+
 ;; ------------------------------------------------------------------ MCP encoders
 ;; What the MCP tools return: aggregates only, never join codes, raw votes or Q&A text.
 
@@ -462,6 +496,16 @@
                                       24 30 9.5 1
                                       (list (option-count 104 0 "yes" 3) (option-count 105 1 "no" 21))))))
                   (fixture "results.json"))
+    (check-equal?
+     (answer-filter->jsexpr
+      (answer-filter 5 (list (filtered-run 13 3 6 (list (filtered-option 104 0 1)
+                                                       (filtered-option 105 3 5))))))
+     (fixture "answer-filter-results.json"))
+    (check-equal?
+     (comparison->jsexpr
+      (comparison 4 (list (compared-option 101 3) (compared-option 102 1))
+                  (list (compared-option 104 2) (compared-option 105 3)) '((1 3) (1 0))))
+     (fixture "poll-comparison-results.json"))
     (define scopes '(("decks" . "Read and edit your decks, polls and deck settings")
                      ("results" . "Read aggregate poll results of your decks")))
     (check-equal? (pending-info->jsexpr

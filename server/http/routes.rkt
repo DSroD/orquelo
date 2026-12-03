@@ -203,6 +203,10 @@
      [("api" "sessions" (string-arg) "stream") #:method "get" (signed-in "/api/sessions/:code/stream" stream-moderator)]
      [("api" "sessions" (string-arg) "export.csv") #:method "get" (signed-in "/api/sessions/:code/export.csv" export-csv)]
      [("api" "sessions" (string-arg) "results") #:method "get" (signed-in "/api/sessions/:code/results" session-results*)]
+     [("api" "sessions" (string-arg) "results" "filter" (integer-arg) (integer-arg))
+      #:method "get" (signed-in "/api/sessions/:code/results/filter/:run_id/:option_id" filter-results)]
+     [("api" "sessions" (string-arg) "results" "compare" (integer-arg) (integer-arg))
+      #:method "get" (signed-in "/api/sessions/:code/results/compare/:row_run_id/:column_run_id" compare-results)]
      [("api" "sessions" (string-arg) "results.csv") #:method "get" (signed-in "/api/sessions/:code/results.csv" results-csv)]
      [else dispatch-rest]))
   (define (dispatch-with-storage req)

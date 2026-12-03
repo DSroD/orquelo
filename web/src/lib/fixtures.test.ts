@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type {
   ModeratorSnapshot, EditorSnapshot, ApiErrorBody, AudienceSnapshot, Me, Poll, PollRotation, Presentation, PresentationListItem, ScreenSnapshot, SessionResults, Session, Share,
-  VoteResponse, OAuthRequest, OAuthRedirect, OAuthGrant,
+  VoteResponse, OAuthRequest, OAuthRedirect, OAuthGrant, AnswerFilterResults, PollComparisonResults,
 } from "./types";
 
 const load = (n: string) =>
@@ -99,6 +99,19 @@ describe("fixtures match types.ts", () => {
         "participation", "median_seconds_to_vote", "changed_voters", "options"]);
       x.options.forEach((o) => keys(o, ["id", "idx", "label", "count"]));
     });
+  });
+  it("ended-session poll analysis", () => {
+    const filter: AnswerFilterResults = load("answer-filter-results");
+    keys(filter, ["group_size", "runs"]);
+    for (const run of filter.runs) {
+      keys(run, ["run_id", "group_voters", "overall_voters", "options"]);
+      run.options.forEach((option) => keys(option, ["option_id", "group_count", "overall_count"]));
+    }
+    const comparison: PollComparisonResults = load("poll-comparison-results");
+    keys(comparison, ["paired_voters", "rows", "columns", "counts"]);
+    [...comparison.rows, ...comparison.columns].forEach((option) => keys(option, ["option_id", "voters"]));
+    expect(comparison.counts).toHaveLength(comparison.rows.length);
+    comparison.counts.forEach((row) => expect(row).toHaveLength(comparison.columns.length));
   });
   it("rest", () => {
     const p: Presentation = load("presentation");

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import Editor from "./Editor.svelte";
-import { failure, fixture, stubFetch } from "../test/net";
+import { deferred, failure, fixture, stubFetch } from "../test/net";
 import type { Access, Me } from "../lib/types";
 
 const URL_ = "/api/decks/7";
@@ -72,6 +72,94 @@ it("keeps owner recovery available on a disabled deck", async () => {
   expect(screen.getByRole("button", { name: "Delete" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Start session" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Copy to my decks" })).toBeNull();
+});
+
+describe("Deck editor: archive", () => {
+  const archived = () => ({ ...detail(), archived_at: "2026-11-26T10:00:00.000Z", sessions: [{ ...fixture("session"), ended_at: "2026-11-25T11:00:00.000Z" }] });
+
+  it("keeps archived decks read-only while retaining history and owner recovery", async () => {
+    stubFetch(() => archived());
+    render(Editor, { id: 7, me });
+    expect(await screen.findByRole("button", { name: "Restore" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Delete" })).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("archived and read-only");
+    expect(screen.getByRole("link", { name: "Results" })).toBeTruthy();
+    for (const name of ["Rename", "Copy to my decks", "Start session"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Share" })).toBeNull();
+    await user.click(await tab(/^Polls/));
+    expect(screen.queryByRole("button", { name: "New poll" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Duplicate to edit" })).toBeNull();
+    expect(screen.queryByRole("img")).toBeNull();
+    await user.click(await tab(/^Q&A/));
+    expect((screen.getByRole("checkbox", { name: "Allow Q&A" }) as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it("shows progress, restores the deck, and refreshes account usage", async () => {
+    const response = deferred<object>();
+    let isArchived = true;
+    const net = stubFetch(async (c) => {
+      if (c.url === "/api/me") return me;
+      if (c.method === "POST") {
+        await response.promise;
+        isArchived = false;
+      }
+      return isArchived ? archived() : { ...detail(), sessions: [] };
+    });
+    render(Editor, { id: 7, me });
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+    expect((await screen.findByRole("button", { name: "Restoring…" }) as HTMLButtonElement).disabled).toBe(true);
+    response.resolve({});
+    expect(await screen.findByRole("button", { name: "Archive" })).toBeTruthy();
+    expect(net.posts()).toEqual([{ method: "POST", url: `${URL_}/unarchive`, body: {} }]);
+    const transition = net.calls.findIndex((c) => c.method === "POST");
+    expect(net.calls.slice(transition + 1).some((c) => c.url === "/api/me")).toBe(true);
+    expect(screen.getByRole("button", { name: "Start session" })).toBeTruthy();
+  });
+
+  it("returns to a focusable Sessions tab when archiving removes the selected Share tab", async () => {
+    let isArchived = false;
+    stubFetch((c) => {
+      if (c.url === "/api/me") return me;
+      if (c.url.endsWith("/shares")) return [];
+      if (c.method === "POST") isArchived = true;
+      return isArchived ? archived() : { ...detail(), sessions: [] };
+    });
+    render(Editor, { id: 7, me });
+    await user.click(await tab(/^Share/));
+    expect(screen.getByRole("tabpanel", { name: "Share" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Archive" }));
+    await screen.findByRole("button", { name: "Restore" });
+    const sessions = screen.getByRole("tab", { name: /^Sessions/ });
+    expect(selected(sessions)).toBe(true);
+    expect(sessions.tabIndex).toBe(0);
+    expect(screen.getByRole("tabpanel", { name: /^Sessions/ })).toBeTruthy();
+    expect(screen.queryByRole("tab", { name: "Share" })).toBeNull();
+  });
+
+  it("does not offer restoration while an archived deck is disabled", async () => {
+    stubFetch(() => ({ ...archived(), disabled: true }));
+    render(Editor, { id: 7, me });
+    expect((await screen.findByRole("status")).textContent).toContain("restoration is unavailable while it remains disabled");
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "download the PDF" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Delete" })).toBeTruthy();
+  });
+
+  it("explains how to recover when restoring exceeds quota", async () => {
+    stubFetch((c) => c.method === "POST" ? failure(413, { error: "quota_exceeded", message: "raw" }) : archived());
+    render(Editor, { id: 7, me });
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Not enough storage to restore this presentation. Free some space and try again.");
+    expect(screen.getByRole("button", { name: "Restore" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start session" })).toBeNull();
+  });
+
+  it("explains why a live deck cannot be archived", async () => {
+    stubFetch((c) => c.method === "POST" ? failure(409, { error: "session_live", message: "raw" }) : detail());
+    render(Editor, { id: 7, me });
+    await user.click(await screen.findByRole("button", { name: "Archive" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("End all live sessions before archiving this presentation.");
+  });
 });
 
 describe("Deck editor: title", () => {

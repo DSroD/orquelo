@@ -1,11 +1,12 @@
 #lang racket/base
 ;; Entity lookups for handlers: each returns the struct or raises the matching API error.
 (require racket/contract/base
-         "../auth/access.rkt" "../db/repo.rkt" "../domain.rkt" "../live/codes.rkt" "../live/hub.rkt" "../live/state.rkt" "../storage/store.rkt"
+         "../auth/access.rkt" "../db/repo.rkt" "../domain.rkt" "../pdf.rkt" "../live/codes.rkt" "../live/hub.rkt" "../live/state.rkt" "../storage/store.rkt"
          "deps.rkt" "json.rkt")
 (provide found
          require-enabled-deck!
          (contract-out
+          [require-active-deck! (-> deps? id/c void?)]
           [need-presentation (-> deps? id/c presentation?)]
           [need-poll (-> deps? id/c poll?)]
           [need-deck (-> deps? user? id/c capability/c deck?)]
@@ -49,7 +50,14 @@
   (define dk (allowing (visible-deck d me id "presentation not found") cap))
   (unless (and (access-owner? (deck-access dk)) (memq cap '(view owner results)))
     (require-enabled-deck! d id))
+  (when (memq cap '(edit moderate copy)) (require-active-deck! d id))
   dk)
+
+;; Deps Id -> Void
+;; rejects PDF use and changes until an archived deck has been restored
+(define (require-active-deck! d id)
+  (when (presentation-archived-at (need-presentation d id))
+    (api-error! 409 "deck_archived" "restore this archived presentation before using its PDF or making changes")))
 
 ;; Deps Id -> Void
 ;; Rejects ordinary use once the edition has disabled the deck.
@@ -63,6 +71,7 @@
   (define pl (need-poll d id))
   (allowing (visible-deck d me (poll-presentation-id pl) "poll not found") cap)
   (require-enabled-deck! d (poll-presentation-id pl))
+  (when (memq cap '(edit moderate copy)) (require-active-deck! d (poll-presentation-id pl)))
   pl)
 
 ;; Deps User String Capability -> Session
@@ -78,7 +87,9 @@
 ;; Deps User String Capability -> Session
 ;; the same, then 410 once the session has ended: access is checked first, so a user without it learns nothing
 (define (need-user-mutable-session d me code cap #:recovery? [recovery? #f])
-  (live-or-gone (need-user-session d me code cap #:recovery? recovery?)))
+  (define s (live-or-gone (need-user-session d me code cap #:recovery? recovery?)))
+  (unless recovery? (require-active-deck! d (session-presentation-id s)))
+  s)
 
 ;; Session -> Session
 ;; the session itself, or 410 once it has ended
@@ -114,5 +125,8 @@
 ;; Deps Id -> InputPort
 ;; the stored PDF of the presentation, to be closed by the caller; 404 when it is missing in storage
 (define (need-pdf d pid)
-  (define key (presentation-pdf-key (deps-db d) pid))
+  (define object (found (presentation-pdf-object (deps-db d) pid) "presentation not found"))
+  (when (pdf-object-archived-at object)
+    (api-error! 409 "deck_archived" "restore this presentation before using its PDF"))
+  (define key (pdf-object-key object))
   (found (and key (pdf-key? key) (store-open (deps-store d) key)) "pdf missing"))

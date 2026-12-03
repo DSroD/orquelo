@@ -15,9 +15,9 @@
           [store-delete! (-> store? pdf-key? void?)]
           [store-copy! (-> store? pdf-key? pdf-key? void?)]
           [pdf-key? (-> any/c boolean?)]
-          [new-pdf-key (-> exact-positive-integer? pdf-key?)]))
+          [new-pdf-key (->* (exact-positive-integer?) (#:gzip? boolean?) pdf-key?)]))
 
-;; A Key is a String matching #px"^[0-9]+-[a-z2-7]{10}\\.pdf$": "<presentation id>-<session code>.pdf".
+;; A Key is "<presentation id>-<session code>.pdf", optionally followed by ".gz".
 ;; The pattern doubles as path-traversal protection: a Key is always a plain basename.
 ;;
 ;; A Store is a (store Put Open Delete Copy), where
@@ -33,12 +33,12 @@
 ;; Any -> Boolean
 ;; is `v` a well-formed storage key?
 (define (pdf-key? v)
-  (and (string? v) (regexp-match? #px"^[0-9]+-[a-z2-7]{10}\\.pdf$" v)))
+  (and (string? v) (regexp-match? #px"^[0-9]+-[a-z2-7]{10}\\.pdf(?:\\.gz)?$" v)))
 
-;; Natural -> Key
+;; Natural [#:gzip? Boolean] -> Key
 ;; a fresh key for presentation `id`
-(define (new-pdf-key id)
-  (format "~a-~a.pdf" id (random-code)))
+(define (new-pdf-key id #:gzip? [gzip? #f])
+  (format "~a-~a.pdf~a" id (random-code) (if gzip? ".gz" "")))
 
 ;; Store Key Path -> Natural
 (define (store-put! s key file) ((store-put-proc s) key file))
@@ -53,9 +53,13 @@
   (require rackunit)
   (test-case "keys"
     (check-true (pdf-key? "7-abcdefghij.pdf"))
+    (check-true (pdf-key? "7-abcdefghij.pdf.gz"))
+    (check-true (pdf-key? (new-pdf-key 42 #:gzip? #t)))
+    (check-regexp-match #px"^42-[a-z2-7]{10}\\.pdf\\.gz$" (new-pdf-key 42 #:gzip? #t))
     (check-true (pdf-key? (new-pdf-key 42)))
     (check-regexp-match #px"^42-[a-z2-7]{10}\\.pdf$" (new-pdf-key 42))
-    (for ([bad '("../etc/passwd" "1-abcdefghij.pdf/../x" "pending" "1-ABCDEFGHIJ.pdf" "-abcdefghij.pdf" 7)])
+    (for ([bad '("../etc/passwd" "1-abcdefghij.pdf/../x" "1-abcdefghij.pdf.gz/../x"
+                 "1-abcdefghij.pdf.gz.gz" "pending" "1-ABCDEFGHIJ.pdf" "-abcdefghij.pdf" 7)])
       (check-false (pdf-key? bad))))
   (test-case "operations dispatch to the procedures"
     (define s (make-store (λ (k p) 3) (λ (k) #f) (λ (k) (void)) (λ (a b) (void))))

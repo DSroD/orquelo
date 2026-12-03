@@ -12,7 +12,7 @@
 | 401 | `unauthorized` | No or invalid user cookie, or the user no longer exists |
 | 403 | `forbidden` / `suspended` / `bad_origin` | The deck is visible to the user but their access lacks the flag the endpoint needs / account suspended / Origin mismatch |
 | 404 | `not_found` | Unknown id, a deck (or a poll or session of it) the user cannot see, unknown code, or a code that doesn't belong to `pid`. An audience code on a screen endpoint (and the reverse) is an unknown code |
-| 409 | `poll_not_open`, `run_not_resumable`, `no_poll_overlay`, `poll_has_runs`, `poll_has_no_runs`, `poll_archived`, `session_live`, `pdf_pending`, `qa_disabled`, `qa_not_open`, `additional_answers_disabled`, `question_not_pending` | State conflicts |
+| 409 | `poll_not_open`, `run_not_resumable`, `no_poll_overlay`, `poll_has_runs`, `poll_has_no_runs`, `poll_archived`, `deck_archived`, `deck_changed`, `session_live`, `pdf_pending`, `qa_disabled`, `qa_not_open`, `additional_answers_disabled`, `question_not_pending` | State conflicts |
 | 410 | `session_ended` | Session has `ended_at` |
 | 413 | `too_large`, `quota_exceeded` | A PDF over the user's per-deck cap (`max_upload_bytes`) / one that would take the owner's stored PDFs over their storage quota (`storage_quota`) |
 | 422 | `invalid` (+`field`) | Validation (see the limits below) |
@@ -88,7 +88,7 @@ Core users sign in with an email and a password (accounts are created with the `
 Me = {user: {id:int, email:string|null, name:string},
       membership: {plan:string|null,        // null in core; other editions may name the user's plan
                    status:"active"|"suspended",
-                   storage_used:int,          // bytes of PDFs in the user's own decks
+                   storage_used:int,          // stored bytes of PDFs in the user's own decks, compressed when archived
                    storage_quota:int|null,    // bytes the user may store; null: unlimited
                    max_upload_bytes:int}}     // largest single PDF the user may upload
 ```
@@ -130,6 +130,8 @@ Each deck has an owner (the uploader). The owner may do everything; anyone else 
 
 Known limit: access is checked when a request or stream starts. Revoking a share (or its `moderate` flag) does not stop a moderator SSE stream that is already open; it ends when the client reconnects, and the reconnect is refused.
 
+Archived decks are read-only. Their metadata, shares, results and exports remain readable with the same access flags, which continue to describe granted permissions. PDF retrieval, copying, editing (including polls and Q&A settings), share changes and starting sessions return `409 deck_archived` until the owner restores the deck. Authorization is checked before archive-state errors. Owner deletion and restoration remain available, subject to existing edition restrictions.
+
 ### Decks, polls and sessions (all require `orquelo_user`, else 401; a suspended user gets 403 `suspended`)
 The access needed is in brackets: view, edit, moderate, results, copy, owner.
 | Method & path | Request | Response |
@@ -149,7 +151,7 @@ The access needed is in brackets: view, edit, moderate, results, copy, owner.
 | `POST /api/polls/:poll_id/duplicate` [edit] | – | `201 Poll` (new editable copy, same slide, appended position, question unchanged; always active, even when the original is archived) |
 | `POST /api/polls/:poll_id/archive` [edit] | – | `200 Poll` with `archived_at` set. Idempotent: archiving an archived poll keeps its original timestamp. 404 · 409 `poll_has_no_runs` (message "poll has no runs; delete it instead") |
 | `POST /api/polls/:poll_id/unarchive` [edit] | – | `200 Poll` with `archived_at: null`. 404. Archived polls stay in `GET /api/decks/:id`; clients filter on `archived_at` |
-| `POST /api/decks/:pid/archive` / `.../unarchive` [owner] | – | `200 Presentation`. `GET /api/decks?archived=1` lists archived ones. |
+| `POST /api/decks/:pid/archive` / `.../unarchive` [owner] | – | `200 Presentation`, after storage processing finishes. Archive losslessly gzips the PDF only if smaller and charges its stored size against quota; otherwise it keeps the original bytes. Unarchive restores the exact uploaded PDF and charges its original size. Both operations are idempotent; repeated archive keeps its timestamp. `GET /api/decks?archived=1` lists archived ones. 409 `session_live` when archiving with any live session, `pdf_pending` while upload is unfinished, `deck_changed` if a concurrent operation changed the source; 413 `quota_exceeded` if restoration would exceed current quota. A failure before the database update leaves the previous PDF, state and accounting intact. |
 | `POST /api/decks/:id/copy` [copy] | – | `201 Presentation` owned by the caller: same title, page count and PDF (copied in storage), plus the non-archived polls; no sessions or votes. Counts against the caller's limits: 413 `too_large` / `quota_exceeded`. 409 `pdf_pending` while the source PDF is still being uploaded |
 | `GET /api/decks/:id/shares` [owner] | – | `200 [Share]` ordered by email |
 | `PUT /api/decks/:id/shares/:email` [owner] | `{edit, moderate, copy, results: bool}` (all four) | `200 Share`. Creates or replaces the grant; the email is trimmed and lowercased, 422 `email` when it is not one |

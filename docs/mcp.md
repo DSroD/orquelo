@@ -86,6 +86,8 @@ API's `{error, message, field?}` with the same codes (`not_found`, `forbidden`, 
 except that every bad argument, whether the schema or the domain rejected it, has the one code `invalid_argument` with
 the offending `field`.
 
+Archived decks remain readable through `list_decks`, `get_deck`, `list_sessions` and `get_results`. All editing tools return `deck_archived` until the owner restores the deck in the web interface. Access flags still describe the user's granted permissions, independently of the archived state.
+
 | Tool | Scope | Access to the deck | What it does |
 |---|---|---|---|
 | `list_decks` | decks | view | your decks (`archived` optional), with `qa_enabled` and your access |

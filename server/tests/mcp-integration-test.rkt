@@ -252,6 +252,26 @@
     (check-false (member old (ids (hasheq))))
     (check-not-false (member deck (ids (hasheq 'archived #f)))))
 
+  (test-case "an archived deck remains readable through MCP but its mutations are refused"
+    (define old (hash-ref (resp-json (upload! "Archived" "2" pdf #:cookie cookie)) 'id))
+    (define pl (hash-ref (structured (tool token "create_poll" (poll-args old 1))) 'id))
+    (check-equal? (resp-status (http "POST" (format "/api/decks/~a/archive" old) #:cookies (list cookie))) 200)
+    (define detail (tool token "get_deck" (hasheq 'deck_id old)))
+    (check-false (hash-ref detail 'isError))
+    (check-true (string? (hash-ref (structured detail) 'archived_at)))
+    (check-false (hash-ref (tool token "get_results" (hasheq 'deck_id old)) 'isError))
+    (for ([result (list (tool token "create_poll" (poll-args old 1))
+                        (tool token "replace_poll" (replace-args pl 1))
+                        (tool token "delete_poll" (hasheq 'poll_id pl))
+                        (tool token "duplicate_poll" (hasheq 'poll_id pl))
+                        (tool token "set_poll_show_results" (hasheq 'poll_id pl 'show_results #t))
+                        (tool token "rename_deck" (hasheq 'deck_id old 'title "Changed"))
+                        (tool token "set_qa_enabled" (hasheq 'deck_id old 'enabled #t)))])
+      (check-equal? (error-of result) "deck_archived"))
+    (check-equal? (error-of (tool bob-token "rename_deck" (hasheq 'deck_id old 'title "No"))) "not_found")
+    (check-equal? (resp-status (http "POST" (format "/api/decks/~a/unarchive" old) #:cookies (list cookie))) 200)
+    (check-false (hash-ref (tool token "rename_deck" (hasheq 'deck_id old 'title "Restored")) 'isError)))
+
   (test-case "get_results: per-run aggregates, never codes"
     (define r (tool token "get_results" (hasheq 'deck_id deck)))
     (check-false (hash-ref r 'isError))

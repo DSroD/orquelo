@@ -6,7 +6,7 @@
   import type { Access, Session } from "../../lib/types";
   import { localDateTime, localTime } from "../../lib/time";
 
-  let { sessions, base, act, access, disabled }: { sessions: Session[]; base: string; act: Actions; access: Access; disabled?: boolean } = $props();
+  let { sessions, base, act, access, disabled, archived = false }: { sessions: Session[]; base: string; act: Actions; access: Access; disabled?: boolean; archived?: boolean } = $props();
 
   let label = $state("");
   const live = $derived(sessions.filter((s) => !s.ended_at));
@@ -20,8 +20,8 @@
       {#each live as s (s.id)}
         <li class="sess">
           <span class="who"><span class="tag live">live</span> <b>{s.label || "(no label)"}</b> <span class="muted data">since {localTime(s.started_at)}</span></span>
-          {#if access.edit && !access.moderate}<a class="btn" href="/sessions/{s.code}">Add answers</a>{/if}
-          {#if access.moderate}<span class="bar go">
+          {#if access.edit && !access.moderate && !archived}<a class="btn" href="/sessions/{s.code}">Add answers</a>{/if}
+          {#if access.moderate && !archived}<span class="bar go">
             <a class="btn primary" href="/sessions/{s.code}">Control</a>
             <CopyButton cls="btn sm" text={s.audience_url} label="Copy audience link" />
             {#if s.screen_url}<CopyButton cls="btn sm" text={s.screen_url} label="Copy screen link" />{/if}
@@ -35,7 +35,7 @@
   </section>
 {/if}
 
-{#if access.moderate}<section class="stack" aria-labelledby="sessions-h">
+{#if access.moderate && !archived}<section class="stack" aria-labelledby="sessions-h">
   <h2 id="sessions-h" class="rule">New session</h2>
   <form class="bar start" onsubmit={(e) => { e.preventDefault(); act.run("start", async () => { const s = await post<Session>(`${base}/sessions`, { label }); label = ""; navigate(`/sessions/${s.code}`); return "left"; }); }}>
     <input bind:value={label} maxlength="100" placeholder="Label, e.g. Class A" aria-label="Session label" />

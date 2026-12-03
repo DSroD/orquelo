@@ -7,7 +7,7 @@
   import PollForm from "../PollForm.svelte";
 
   let { polls, pdf, pageCount, base, act, reload, canEdit }: {
-    polls: Poll[]; pdf: string; pageCount: number; base: string; act: Actions; reload: () => Promise<unknown>; canEdit: boolean;
+    polls: Poll[]; pdf: string | null; pageCount: number; base: string; act: Actions; reload: () => Promise<unknown>; canEdit: boolean;
   } = $props();
 
   let editing = $state<Poll | "new" | null>(null);
@@ -41,15 +41,15 @@
       options={[{ value: false, label: "active" }, { value: true, label: "archived", count: archivedCount }]} />
     {#if canEdit && !editing && !archivedView}<button class="btn sm" onclick={() => (editing = "new")}>New poll</button>{/if}
   </div>
-  {#if editing === "new" && !archivedView}<PollForm poll={null} {pdf} {pageCount} onsave={savePoll} oncancel={() => (editing = null)} />{/if}
+  {#if editing === "new" && !archivedView && canEdit && pdf}<PollForm poll={null} {pdf} {pageCount} onsave={savePoll} oncancel={() => (editing = null)} />{/if}
   <ul class="rows">
     {#each shown as pl (pl.id)}
-      {#if editing !== "new" && editing?.id === pl.id}
+      {#if editing !== "new" && editing?.id === pl.id && canEdit && pdf}
         <li><PollForm poll={pl} {pdf} {pageCount} onsave={savePoll} oncancel={() => (editing = null)} /></li>
       {:else}
         <li class="poll">
           <div class="thumb" aria-hidden="true">
-            {#if pl.slide}<PdfSlide url={pdf} page={pl.slide} />{:else}<span class="any">any slide</span>{/if}
+            {#if pl.slide && pdf}<PdfSlide url={pdf} page={pl.slide} />{:else}<span class="any">{pl.slide ? `slide ${pl.slide}` : "any slide"}</span>{/if}
           </div>
           <div class="body">
             <span class="data meta">

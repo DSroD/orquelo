@@ -116,6 +116,32 @@ export class Presenter {
     await this.page.getByRole("link", { name: title }).click();
     await expect(this.page).toHaveURL(/\/decks\/\d+$/);
   });
+  showsArchivedDecks = () => step("shows archived decks", () => this.page.getByRole("button", { name: "archived", exact: true }).click());
+  archivesDeck = () => step("archives the deck", async () => {
+    await this.page.getByRole("button", { name: "Archive", exact: true }).click();
+    await expect(this.page.getByRole("button", { name: "Restore", exact: true })).toBeVisible();
+    await expect(this.page.getByRole("button", { name: "Start session" })).toHaveCount(0);
+  });
+  restoresDeck = () => step("restores the deck", async () => {
+    await this.page.getByRole("button", { name: "Restore", exact: true }).click();
+    await expect(this.page.getByRole("button", { name: "Archive", exact: true })).toBeVisible();
+  });
+  cannotRestoreWithoutSpace = () => step("cannot restore until space is freed", async () => {
+    await this.page.getByRole("button", { name: "Restore", exact: true }).click();
+    await expect(this.page.getByRole("alert")).toHaveText("Not enough storage to restore this presentation. Free some space and try again.");
+    await expect(this.page.getByRole("button", { name: "Restore", exact: true })).toBeVisible();
+  });
+  deletesDeckWithoutSessions = () => step("deletes the deck without sessions", async () => {
+    this.page.once("dialog", (dialog) => dialog.accept());
+    await this.page.getByRole("button", { name: "Delete", exact: true }).click();
+    await expect(this.page).toHaveURL(/\/decks$/);
+  });
+  hasOriginalPdf = (pdf: PdfOptions) => step("the restored PDF matches the original", async () => {
+    const id = this.page.url().split("/").pop();
+    const response = await this.page.request.get(`/api/decks/${id}/pdf`);
+    expect(response.status()).toBe(200);
+    expect(await response.body()).toEqual(makePdf(pdf));
+  });
 
   // editing a deck
 

@@ -32,3 +32,26 @@ test("A PDF over the per-deck limit is refused", async ({ cast }) => {
   await ada.triesToUploadDeck("Too big", { padTo: 2.5 * MiB });
   await ada.seesUploadError("Deck over the 2 MB per-deck limit");
 });
+
+test("Archiving frees storage, and restoration requires room for the original PDF", async ({ cast }) => {
+  const ada = await cast.presenter("Ada");
+  const pdf = { padTo: 1.6 * MiB };
+  await ada.signsIn();
+  await ada.uploadsDeck("Archived lecture", pdf);
+  await ada.archivesDeck();
+
+  await ada.opensDeckList();
+  await ada.uploadsDeck("Another lecture", pdf);
+  await ada.opensDeckList();
+  await ada.showsArchivedDecks();
+  await ada.opensDeck("Archived lecture");
+  await ada.cannotRestoreWithoutSpace();
+
+  await ada.opensDeckList();
+  await ada.opensDeck("Another lecture");
+  await ada.deletesDeckWithoutSessions();
+  await ada.showsArchivedDecks();
+  await ada.opensDeck("Archived lecture");
+  await ada.restoresDeck();
+  await ada.hasOriginalPdf(pdf);
+});

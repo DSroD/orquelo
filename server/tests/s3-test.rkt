@@ -2,7 +2,7 @@
 ;; Integration tests: the S3 client and the S3 Store against a real S3 endpoint.
 ;; Needs the S3_* environment (see scripts/with-ephemeral-s3); without S3_ENDPOINT it prints
 ;; S3-SKIPPED and passes, so CI must fail on that marker.
-(require rackunit racket/file racket/port "../s3/main.rkt" "../storage/config.rkt" "../storage/store.rkt")
+(require rackunit racket/file racket/port "../s3/main.rkt" "../storage/config.rkt" "../storage/store.rkt" "../storage/archive.rkt")
 
 ;; -> (Hashof String String)
 (define (current-env)
@@ -80,6 +80,29 @@
     (define bad-creds (struct-copy s3-bucket bucket [credentials (s3-credentials "orquelo" "wrong")]))
     (check-equal? (code-of (λ () (get-object bad-creds (key "x")))) "SignatureDoesNotMatch")
     (delete-file f))
+
+  (test-case "compressed PDFs round-trip through the S3 Store"
+    (define store (storage-config->store (s3-storage bucket)))
+    (define original (bytes-append #"%PDF-1.7\n" (make-bytes 65536 97)))
+    (define source (new-pdf-key 9003))
+    (define archived (new-pdf-key 9003 #:gzip? #t))
+    (define copied (new-pdf-key 9004 #:gzip? #t))
+    (define dir (make-temporary-file "orquelo-s3-archive~a" 'directory))
+    (dynamic-wind
+     void
+     (λ ()
+       (store-put! store source (temp-file original))
+       (call-with-compressed-pdf store source dir (bytes-length original)
+         (λ (tmp)
+           (check-true (path? tmp))
+           (check-true (< (store-put! store archived tmp) (bytes-length original)))))
+       (store-copy! store archived copied)
+       (call-with-restored-pdf store copied dir (bytes-length original)
+         (λ (tmp) (check-equal? (file->bytes tmp) original)))
+       (check-equal? (directory-list dir) '()))
+     (λ ()
+       (for ([key (list source archived copied)]) (store-delete! store key))
+       (delete-directory/files dir))))
 
   (test-case "the Store round-trips and consumes the staged file"
     (define store (storage-config->store (s3-storage bucket)))

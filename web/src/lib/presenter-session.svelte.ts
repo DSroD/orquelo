@@ -35,6 +35,10 @@ function createSession(path: () => string | null) {
     get me() { return resolvedPath === path() ? me : undefined; },
     get failure() { return resolvedPath === path() ? failure : null; },
     get lastKnownUser() { return me; },
+    async refresh() {
+      const requestedPath = path();
+      if (requestedPath !== null) await load(requestedPath, ++generation);
+    },
     clear() {
       generation++;
       resolvedPath = path();

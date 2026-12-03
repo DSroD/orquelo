@@ -35,6 +35,9 @@
           packages = [
             racket
             pkgs.nodejs_22
+            pkgs.typescript
+            pkgs.typescript-language-server
+            pkgs.svelte-language-server
             pkgs.postgresql
             pkgs.versitygw
             pkgs.curl

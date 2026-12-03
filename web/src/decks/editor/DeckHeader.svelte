@@ -6,7 +6,7 @@
   import type { Me, Presentation } from "../../lib/types";
   import type { Detail } from "./detail";
 
-  let { deck, base, act, me }: { deck: Detail; base: string; act: Actions; me: Me } = $props();
+  let { deck, base, act, me, onarchived }: { deck: Detail; base: string; act: Actions; me: Me; onarchived: () => Promise<void> } = $props();
   const access = $derived(deck.access);
 
   // deck is replaced on every reload; the server title only propagates when it changes,
@@ -36,10 +36,20 @@
     catch (e) { throw new Error(limitMessage(e, me.membership)); }
     return "left";
   });
+
+  const archiveDeck = () => act.run("archive", async () => {
+    try { await post(`${base}/${deck.archived_at ? "unarchive" : "archive"}`); }
+    catch (e) {
+      if (e instanceof ApiError && e.error === "quota_exceeded") throw new Error("Not enough storage to restore this presentation. Free some space and try again.");
+      if (e instanceof ApiError && e.error === "session_live") throw new Error("End all live sessions before archiving this presentation.");
+      throw e;
+    }
+    await onarchived();
+  });
 </script>
 
 <div class="bar between">
-  {#if access.edit}
+  {#if access.edit && !deck.archived_at}
     <h1 class="sr">{deck.title}</h1>
     <form class="bar title" onsubmit={(e) => { e.preventDefault(); act.run("rename", () => patch(base, { title })); }}>
       <input class="h" bind:value={title} maxlength="200" aria-label="Title" />
@@ -50,9 +60,9 @@
   {/if}
   <div class="bar">
     <span class="muted data">{deck.page_count} slides</span>
-    {#if access.copy}<button class="btn sm" disabled={act.is("copy")} onclick={copyDeck}>Copy to my decks</button>{/if}
+    {#if access.copy && !deck.archived_at}<button class="btn sm" disabled={act.is("copy")} onclick={copyDeck}>Copy to my decks</button>{/if}
     {#if access.owner && !deck.disabled}
-      <button class="btn sm" disabled={act.is("archive")} onclick={() => act.run("archive", () => post(`${base}/${deck.archived_at ? "unarchive" : "archive"}`))}>{deck.archived_at ? "Unarchive" : "Archive"}</button>
+      <button class="btn sm" disabled={act.is("archive")} onclick={archiveDeck}>{act.is("archive") ? (deck.archived_at ? "Restoring…" : "Archiving…") : deck.archived_at ? "Restore" : "Archive"}</button>
     {/if}
     {#if access.owner}<button class="btn sm danger" disabled={act.is("delpres")} onclick={removeDeck}>Delete</button>{/if}
   </div>

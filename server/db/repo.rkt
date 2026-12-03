@@ -1,11 +1,13 @@
 #lang racket/base
 ;; Deck, poll, session and vote persistence. Each define-query is one statement; functions take a connection first and
 ;; return domain structs (never hashes). Timestamps are formatted in SQL with iso(); SQL NULL becomes #f.
-(require racket/contract/base racket/list racket/match racket/vector db "accounts.rkt" "query.rkt" "../live/codes.rkt" "../auth/access.rkt" "../domain.rkt")
+(require racket/contract/base racket/list racket/match racket/vector db "accounts.rkt" "query.rkt" "../live/codes.rkt" "../auth/access.rkt" "../domain.rkt" "../pdf.rkt")
 (provide limit-refusal/c limits-of/c
          (contract-out
           [add-presentation! (-> connection? limits-of/c id/c string? id/c natural-number/c (or/c id/c limit-refusal/c))]
-          [copy-presentation! (-> connection? limits-of/c id/c id/c (or/c id/c limit-refusal/c #f))]
+          [copy-presentation! (->* (connection? limits-of/c id/c id/c)
+                                   (#:expected-pdf (or/c pdf-object? #f))
+                                   (or/c id/c limit-refusal/c 'deck-archived 'changed #f))]
           [get-deck (-> connection? id/c id/c (or/c deck? #f))]
           [list-shares (-> connection? id/c (listof share?))]
           [put-share! (-> connection? id/c share? share?)]
@@ -13,6 +15,12 @@
           [set-pdf-key! (-> connection? id/c string? void?)]
           [get-presentation (-> connection? id/c (or/c presentation? #f))]
           [presentation-pdf-key (-> connection? id/c (or/c string? #f))]
+          [presentation-pdf-object (-> connection? id/c (or/c pdf-object? #f))]
+          [pdf-unreferenced? (-> connection? id/c string? boolean?)]
+          [commit-pdf-archive! (-> connection? limits-of/c id/c id/c pdf-object? string?
+                                   natural-number/c (or/c "identity" "gzip") boolean?
+                                   (-> connection? id/c void?)
+                                   (or/c 'ok 'changed 'session-live 'quota-exceeded #f))]
           [list-presentations (-> connection? id/c boolean? (listof presentation-listing?))]
           [rename-presentation! (-> connection? id/c string? (or/c presentation? #f))]
           [set-archived! (-> connection? id/c boolean? (or/c presentation? #f))]
@@ -26,7 +34,7 @@
           [delete-poll! (-> connection? id/c (or/c 'ok 'has-runs #f))]
           [duplicate-poll! (-> connection? id/c (or/c poll? #f))]
           [set-poll-archived! (-> connection? id/c boolean? (or/c poll? 'has-no-runs #f))]
-          [insert-session-retrying! (-> connection? id/c string? session?)]
+          [insert-session-retrying! (-> connection? id/c string? (or/c session? 'deck-archived #f))]
           [insert-session! (-> connection? id/c string? string? string? session?)]
           [get-session (-> connection? string? (or/c session? #f))]
           [get-session-by-screen-code (-> connection? string? (or/c session? #f))]
@@ -114,7 +122,7 @@
 ;; the storage key is known only once the row has an id: a new row holds 'pending' until set-pdf-key!.
 ;; The size is known up front: it is reserved against the owner's quota (see add-presentation!)
 (define-query (insert-sized-presentation c owner-id title page-count bytes) #:value
-  "INSERT INTO presentations (owner_id, title, pdf_key, page_count, pdf_bytes) VALUES ($1, $2, 'pending', $3, $4) RETURNING id")
+  "INSERT INTO presentations (owner_id, title, pdf_key, page_count, pdf_bytes, original_pdf_bytes) VALUES ($1, $2, 'pending', $3, $4, $4) RETURNING id")
 
 (define-query (lock-user! c uid) #:exec "SELECT 1 FROM users WHERE id=$1 FOR UPDATE")
 
@@ -145,15 +153,19 @@
 (define-query (copy-qa-setting! c id src-id) #:exec
   "UPDATE presentations SET qa_enabled=(SELECT qa_enabled FROM presentations WHERE id=$2) WHERE id=$1")
 
-;; Connection LimitsOf Id Id -> (or Id LimitRefusal #f)
+;; Connection LimitsOf Id Id [#:expected-pdf (or PdfObject #f)] -> (or Id LimitRefusal 'deck-archived 'changed #f)
 ;; a new presentation owned by the user: the source's title and page count plus its non-archived polls
 ;; (no sessions, no votes). Counts against the user's limits like an upload; #f for an unknown source.
-;; The PDF is copied by the caller afterwards.
-(define (copy-presentation! c limits-of uid src-id)
+;; The PDF is copied by the caller afterwards; expected-pdf ties its key to the checked representation.
+(define (copy-presentation! c limits-of uid src-id #:expected-pdf [expected #f])
   (call-with-transaction c
     (λ ()
+      (lock-user! c uid)
+      (lock-presentation c src-id)
       (match (get-presentation c src-id)
         [#f #f]
+        [_ #:when (and expected (not (equal? expected (presentation-pdf-object c src-id)))) 'changed]
+        [(? presentation-archived-at) 'deck-archived]
         [src
          (define pdf-bytes (presentation-pdf-bytes c src-id))
          (match (limits-verdict c limits-of uid pdf-bytes)
@@ -173,6 +185,53 @@
   "SELECT " pres-cols " FROM presentations WHERE id=$1")
 
 (define-query (presentation-pdf-key c id) #:maybe-value "SELECT pdf_key FROM presentations WHERE id=$1")
+
+;; Vector -> PdfObject
+;; decodes storage metadata, including SQL NULL for an active deck
+(define (row->pdf-object row)
+  (match-define (vector key bytes original encoding archived) row)
+  (pdf-object key bytes original encoding (nul archived)))
+
+(define-query (presentation-pdf-object c id) #:maybe-row row->pdf-object
+  "SELECT pdf_key, pdf_bytes, original_pdf_bytes, pdf_encoding, iso(archived_at) FROM presentations WHERE id=$1")
+
+;; Connection Id String -> Boolean
+;; waits for an in-flight representation switch before deciding whether its object can be removed
+(define (pdf-unreferenced? c id key)
+  (call-with-transaction c
+    (λ ()
+      (lock-presentation c id)
+      (define current (presentation-pdf-object c id))
+      (or (not current) (not (equal? key (pdf-object-key current)))))))
+
+;; Connection Id String Natural Encoding Boolean -> Void
+;; switches the stored representation and archive state together
+(define-query (update-pdf-archive! c id key bytes encoding archived?) #:exec
+  "UPDATE presentations SET pdf_key=$2, pdf_bytes=$3, pdf_encoding=$4,
+     archived_at=CASE WHEN $5 THEN coalesce(archived_at, now()) END WHERE id=$1")
+
+;; Connection LimitsOf Id Id PdfObject String Natural Encoding Boolean (Connection Id -> Void)
+;; -> (or 'ok 'changed 'session-live 'quota-exceeded #f)
+;; commits a completed transfer only while its source is current; quota and capacity callbacks are atomic
+(define (commit-pdf-archive! c limits-of owner id expected key bytes encoding archived? freed!)
+  (call-with-transaction c
+    (λ ()
+      (lock-user! c owner)
+      (lock-presentation c id)
+      (define current (presentation-pdf-object c id))
+      (cond
+        [(not current) #f]
+        [(not (equal? current expected)) 'changed]
+        [(and archived? (live-session? c id)) 'session-live]
+        [else
+         (define delta (- bytes (pdf-object-stored-bytes current)))
+         (define quota (limits-storage-quota-bytes (limits-of c owner)))
+         (cond
+           [(and (> delta 0) quota (> (+ (storage-used c owner) delta) quota)) 'quota-exceeded]
+           [else
+            (update-pdf-archive! c id key bytes encoding archived?)
+            (when (< delta 0) (freed! c owner))
+            'ok])]))))
 
 (define-query (list-presentations c uid archived?) #:rows row->listing
   "SELECT " deck-cols ", (SELECT count(*) FROM lecture_sessions l WHERE l.presentation_id=p.id AND l.ended_at IS NULL)"
@@ -402,13 +461,19 @@
 (define-query (insert-session! c pid label code screen-code) #:row row->session
   "INSERT INTO lecture_sessions (presentation_id, label, code, screen_code, qa_enabled) SELECT id, $2, $3, $4, qa_enabled FROM presentations WHERE id=$1 RETURNING " session-cols)
 
-;; Connection Id String -> Session
+;; Connection Id String -> (or Session 'deck-archived #f)
 ;; inserts a session under a fresh random code, retrying on a code collision
 (define (insert-session-retrying! c pid label)
   (let loop ([attempts 5])
     (with-handlers ([(λ (e) (and (exn:fail:sql? e) (> attempts 1) (equal? (sqlstate e) "23505")))
                      (λ (_) (loop (sub1 attempts)))])
-      (insert-session! c pid label (random-code) (random-code)))))
+      (call-with-transaction c
+        (λ ()
+          (lock-presentation c pid)
+          (match (get-presentation c pid)
+            [#f #f]
+            [(? presentation-archived-at) 'deck-archived]
+            [_ (insert-session! c pid label (random-code) (random-code))]))))))
 
 (define-query (get-session c code) #:maybe-row row->session
   "SELECT " session-cols " FROM lecture_sessions WHERE code=$1")

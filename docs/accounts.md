@@ -57,3 +57,5 @@ thread, at most 4 at a time, so other requests keep being served.
 Core has two global limits, not per user: `MAX_UPLOAD_BYTES` (largest single PDF, default and maximum 100 MiB)
 and `STORAGE_QUOTA_BYTES` (what one user's own decks may hold in total; unset means unlimited). They show in
 `GET /api/me` as `max_upload_bytes` and `storage_quota` (`null` when unlimited).
+
+Storage usage counts the bytes currently stored. Archiving tries lossless gzip compression and frees exactly the bytes saved; PDFs that do not shrink keep their original representation and quota usage. Archived decks are read-only, with metadata, results and exports still accessible. Restoring recovers the exact original PDF and requires room for its original size under the current storage quota; it does not reapply the upload-size limit.

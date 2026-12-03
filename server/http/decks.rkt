@@ -4,8 +4,8 @@
 ;; logged-in user.
 (require racket/contract/base racket/match racket/string web-server/http
          "../qa.rkt" "../db/qa.rkt" "../auth/access.rkt" "../config.rkt" "../db/repo.rkt" "../db/vote-export.rkt" "../domain.rkt" "../export.rkt" "../live/hub.rkt"
-         "../live/load.rkt" "../live/state.rkt" "../metrics/app.rkt" "../results.rkt" "../storage/store.rkt" "../uploads.rkt"
-         "deck-ops.rkt" "deps.rkt" "endpoint.rkt" "inputs.rkt" "json.rkt" "lookup.rkt" "sse.rkt" "validate.rkt")
+         "../live/load.rkt" "../live/state.rkt" "../metrics/app.rkt" "../pdf.rkt" "../results.rkt" "../storage/store.rkt" "../uploads.rkt"
+         "archive.rkt" "deck-ops.rkt" "deps.rkt" "endpoint.rkt" "inputs.rkt" "json.rkt" "lookup.rkt" "sse.rkt" "validate.rkt")
 (provide (contract-out
           [list-presentations* user-handler/c]
           [create-presentation user-handler/c]
@@ -143,11 +143,14 @@
 
 (define-endpoint (copy-presentation* d req me id)
   #:need [dk (deck me id #:can copy)]
-  (define from (found (presentation-pdf-key (db d) id) "presentation not found"))
+  (define source (found (presentation-pdf-object (db d) id) "presentation not found"))
+  (define from (pdf-object-key source))
   (unless (pdf-key? from) (api-error! 409 "pdf_pending" "the PDF is still being uploaded; try again shortly"))
   (define new-id
-    (match (copy-presentation! (db d) (deps-limits d) (user-id me) id)
+    (match (copy-presentation! (db d) (deps-limits d) (user-id me) id #:expected-pdf source)
       [#f (not-found! "presentation not found")]
+      ['deck-archived (api-error! 409 "deck_archived" "restore this presentation before copying it")]
+      ['changed (api-error! 409 "deck_changed" "the deck changed; reload it and try again")]
       [(? symbol? why) (limit-refused! why)]
       [new-id new-id]))
   (define key (new-pdf-key new-id))
@@ -174,18 +177,20 @@
   #:need [dk (deck me id #:can owner)]
   #:json [in (share-input [edit (boolean)] [moderate (boolean)] [copy (boolean)] [results (boolean)])]
   (require-enabled-deck! d id)
+  (require-active-deck! d id)
   (match-define (share-input edit? moderate? copy? results?) in)
   (json-response (share->jsexpr (put-share! (db d) id (share (share-email! email) edit? moderate? copy? results?)))))
 
 (define-endpoint (delete-share* d req me id email)
   #:need [dk (deck me id #:can owner)]
+  (require-enabled-deck! d id)
+  (require-active-deck! d id)
   (if (delete-share! (db d) id (share-email! email)) (no-content) (not-found! "share not found")))
 
 ;; Deps User Id Boolean -> Response
 ;; sets the deck's archived state and answers with the deck
 (define (archive-response d me id archived?)
-  (require-enabled-deck! d id)
-  (set-archived! (db d) id archived?)
+  (archive-deck! d me id archived?)
   (deck-response d me id))
 
 (define-endpoint (archive-presentation d req me id)
@@ -232,7 +237,11 @@
 (define-endpoint (create-session d req me pid)
   #:need [dk (deck me pid #:can moderate)]
   #:json [in (label-input [label (optional-string 0 100 "")])]
-  (define s (insert-session-retrying! (db d) pid (label-input-label in)))
+  (define s
+    (match (insert-session-retrying! (db d) pid (label-input-label in))
+      ['deck-archived (api-error! 409 "deck_archived" "restore this presentation before starting a lecture")]
+      [#f (not-found! "presentation not found")]
+      [s s]))
   (json-response (session-view->jsexpr (make-session-view (cfg d) s)) #:status 201))
 
 (define-endpoint (end-session* d req me code)

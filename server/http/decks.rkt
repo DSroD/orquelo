@@ -400,7 +400,7 @@
     (api-error! 409 "session_not_ended" "analysis is available after the session ends")))
 
 ;; Deps Request User String Id Id -> Response
-;; summarizes how voters who chose one answer responded to other runs
+;; summarizes responses by voters who chose one answer, including co-selections in that run
 (define-endpoint (filter-results d req me code run-id option-id)
   #:need [s (session me code #:can results)]
   (require-ended! s)

@@ -207,7 +207,7 @@ Both endpoints use the final ballots of an ended session. IDs refer to run snaps
                     options: [{option_id, group_count, overall_count}]}]}
 ```
 
-- The group consists of voters who selected the source answer, including voters who selected it alongside other answers. All other runs appear oldest first with every option in authored order, including zero counts.
+- The group consists of voters who selected the source answer, including voters who selected it alongside other answers. The response includes all other runs and also includes the source run if it is multi-choice, so the caller can show which answers were chosen together. Runs appear oldest first with every option in authored order, including zero counts.
 - Use `group_voters` and `overall_voters` for the two sets of answer shares. Each counts only voters who answered that run. Use `group_size` to show how many members of the group answered.
 
 `PollComparisonResults` (fixture `poll-comparison-results.json`):

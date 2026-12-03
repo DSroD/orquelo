@@ -30,7 +30,9 @@
 ;; counts final ballots separately from option selections, so multi-choice votes count once per respondent
 (define-query (filtered-rows c session-id run-id option-id) #:rows decode-filter-row
   "WITH targets AS (
-     SELECT id, opened_at FROM poll_runs WHERE session_id = $1 AND id <> $2
+     SELECT r.id, r.opened_at
+     FROM poll_runs r JOIN polls p ON p.id = r.poll_id
+     WHERE r.session_id = $1 AND (r.id <> $2 OR p.kind = 'multi')
    ), matching AS (
      SELECT participant_id FROM vote_options WHERE poll_run_id = $2 AND option_id = $3
    ), respondents AS (
@@ -58,7 +60,7 @@
   (filtered-run id group-voters overall-voters (map filter-row-option rows)))
 
 ;; Connection Id Id Id -> (or AnswerFilter #f)
-;; summarizes how the voters who chose one answer responded to every other run
+;; summarizes how voters who chose one answer responded, including co-selections in a multi-choice source run
 (define (filter-answers c session-id run-id option-id)
   (define size (source-group-size c session-id run-id option-id))
   (and size

@@ -776,7 +776,7 @@
     (select! p1 target x y)
     (select! p3 target y)
     (select! p4 target x)
-    (define-values (skipped skipped-ids) (open-run! definition))
+    (define-values (skipped skipped-ids) (open-run! (new-poll!)))
     (select! p4 skipped (car skipped-ids))
     (for ([url (list (filter-path source a) (compare-path source target))])
       (check-equal? (resp-status (http "GET" url)) 401)
@@ -794,11 +794,16 @@
     (check-equal?
      filtered
      (hasheq 'group_size 2 'runs
-             (list (hasheq 'run_id target 'group_voters 1 'overall_voters 3
+             (list (hasheq 'run_id source 'group_voters 2 'overall_voters 3
+                           'options (list (option-count a 2 2) (option-count b 1 2) (option-count c 0 0)))
+                   (hasheq 'run_id target 'group_voters 1 'overall_voters 3
                            'options (list (option-count x 1 2) (option-count y 1 2) (option-count z 0 0)))
                    (hasheq 'run_id skipped 'group_voters 0 'overall_voters 1
                            'options (map option-count skipped-ids '(0 0 0) '(1 0 0))))))
     (check-equal? (hash-ref (result (filter-path source c)) 'group_size) 0)
+    (check-equal? (map (λ (r) (hash-ref r 'run_id))
+                       (hash-ref (result (filter-path skipped (car skipped-ids))) 'runs))
+                  (list source target))
     (define (axis ids counts)
       (for/list ([id ids] [count counts]) (hasheq 'option_id id 'voters count)))
     (check-equal?

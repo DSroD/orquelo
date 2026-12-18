@@ -17,7 +17,7 @@
   (render-csv export-header
               (for/list ([v (in-list votes)])
                 (match-define (exported-vote code label title rid opened pid slide question kind idx answer participant voted) v)
-                (list code label title rid opened pid slide question kind idx answer participant voted))))
+                (list code label title rid opened pid slide question (kind->string kind) idx answer participant voted))))
 
 ;; Any -> String
 ;; a cell as text: absent values are empty

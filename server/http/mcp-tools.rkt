@@ -23,10 +23,10 @@
 ;; such as the slide being within the page count, are the ops'
 (struct poll-in (id draft))
 
-;; Id (or Natural #f) String Kind (Listof OptionDraft) Boolean Boolean -> PollIn
+;; Id (or Natural #f) String String (Listof OptionDraft) Boolean Boolean -> PollIn
 ;; the arguments of create_poll and replace_poll, the content validated as a PollDraft
 (define (poll-args id slide question kind options show-results? allow-additional?)
-  (poll-in id (make-poll-draft slide question kind options show-results? allow-additional?)))
+  (poll-in id (make-poll-draft slide question (parse-kind kind) options show-results? allow-additional?)))
 
 ;; A ShowIn is a (show-in Id Boolean): the poll and whether opening it shows its results
 (struct show-in (poll-id show?))

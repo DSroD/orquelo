@@ -285,7 +285,7 @@
 ;; options are attached separately (see with-options)
 (define (row->poll r)
   (match-define (vector id pid slide position question kind has-runs? show-results? archived allow-additional?) r)
-  (poll id pid (nul slide) position question kind '() has-runs? show-results? (nul archived) allow-additional?))
+  (poll id pid (nul slide) position question (parse-kind kind) '() has-runs? show-results? (nul archived) allow-additional?))
 
 ;; Vector -> Option
 (define (row->option r) (match-define (vector id idx label exclusive?) r) (option id idx label exclusive?))
@@ -347,7 +347,7 @@
   (define id
     (call-with-transaction c
       (λ ()
-        (define id (insert-poll-row c pid slide (next-position c pid slide) question kind show-results? allow-additional?))
+        (define id (insert-poll-row c pid slide (next-position c pid slide) question (kind->string kind) show-results? allow-additional?))
         (insert-options! c id labels)
         id)))
   (get-poll c id))
@@ -382,7 +382,7 @@
           [_ #:when (poll-ever-run? c id) 'has-runs]
           [(cons pid old-slide)
            (define pos (if (equal? old-slide slide) (poll-position c id) (next-position c pid slide)))
-           (update-poll-row! c id slide pos question kind show-results? allow-additional?)
+           (update-poll-row! c id slide pos question (kind->string kind) show-results? allow-additional?)
            (delete-options! c id)
            (insert-options! c id labels)
            'ok]))))
@@ -506,7 +506,7 @@
 ;; options and votes are attached separately (see complete-run)
 (define (row->run r)
   (match-define (vector id poll-id question kind opened closed allow-additional?) r)
-  (poll-run id poll-id question kind opened (nul closed) '() empty-ballots allow-additional?))
+  (poll-run id poll-id question (parse-kind kind) opened (nul closed) '() empty-ballots allow-additional?))
 
 (define-query (insert-run! c session-id poll-id) #:maybe-value
   "INSERT INTO poll_runs (session_id, poll_id, opened_at, allow_additional_answers)
@@ -599,7 +599,11 @@
 ;; Symbol -> Nothing
 (define (reject! reason) (raise (reject "vote rejected" (current-continuation-marks) reason)))
 
-(define-query (lock-open-run c run-id code pid) #:maybe-value
+;; Vector -> Kind
+;; decodes a query selecting only the poll kind
+(define (row->kind row) (parse-kind (vector-ref row 0)))
+
+(define-query (lock-open-run c run-id code pid) #:maybe-row row->kind
   "SELECT p.kind FROM poll_runs r JOIN polls p ON p.id=r.poll_id JOIN lecture_sessions s ON s.id = r.session_id
    WHERE r.id=$1 AND s.code=$2 AND s.presentation_id=$3 AND r.closed_at IS NULL AND s.ended_at IS NULL FOR SHARE OF r")
 
@@ -640,7 +644,7 @@
           (unless (= 1 (insert-vote-option! c run-id participant o)) (reject! 'invalid)))
         'ok))))
 
-(define-query (run-poll-kind c run-id) #:maybe-value
+(define-query (run-poll-kind c run-id) #:maybe-row row->kind
   "SELECT pl.kind FROM poll_runs r JOIN polls pl ON pl.id=r.poll_id WHERE r.id=$1")
 
 ;; Connection Id -> (or Id #f)
@@ -674,7 +678,7 @@
          (define options (run-options c run-id))
          (cond [(>= (length options) 30) 'too-many]
                [(or (not (<= 1 (string-length (option-draft-label draft)) 200))
-                    (and (equal? kind "single") (option-draft-exclusive? draft))) 'invalid]
+                    (and (eq? (parse-kind kind) 'single) (option-draft-exclusive? draft))) 'invalid]
                [else (insert-run-option! c run-id (length options)
                                         (option-draft-label draft) (option-draft-exclusive? draft))])]))))
 
@@ -716,7 +720,7 @@
 ;; a run's statistics, options attached separately; keyed by run id
 (define (row->run-result r)
   (match-define (vector id poll-id slide question kind opened closed peak voters median changed) r)
-  (cons id (run-result id poll-id (nul slide) question kind opened (nul closed) voters (nul peak) (nul median) (nul changed) '())))
+  (cons id (run-result id poll-id (nul slide) question (parse-kind kind) opened (nul closed) voters (nul peak) (nul median) (nul changed) '())))
 
 (define-query (run-result-rows c session-id) #:rows row->run-result
   "SELECT r.id, r.poll_id, pl.slide, pl.question, pl.kind, iso(r.opened_at), iso(r.closed_at), r.peak_audience,

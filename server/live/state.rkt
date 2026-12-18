@@ -475,7 +475,7 @@
   (define pres (presentation 7 "Intro to HtDP" 42 "2026-11-15T09:00:00.000Z" #f))
   (define opts (list (option 101 0 "square" #f) (option 102 1 "random" #f) (option 103 2 "string-append" #f)))
   (define (run #:id [id 12] #:votes [votes '()] #:closed [closed #f])
-    (poll-run id 3 "Which are pure functions?" "multi" "2026-11-15T10:20:00.000Z" closed opts (votes->ballots votes) #f))
+    (poll-run id 3 "Which are pure functions?" 'multi "2026-11-15T10:20:00.000Z" closed opts (votes->ballots votes) #f))
   (define idle (initial-state sess pres '() #f aud-url scr-url))
   (define (st-with-run . evs) (for/fold ([s idle]) ([e (cons (run-opened (run) #f) evs)]) (step s e)))
   (define (cast-vote s p ids [id 12]) (step s (vote-cast id p ids)))

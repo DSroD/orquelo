@@ -5,6 +5,8 @@
 (provide id/c kind/c time/c overlay/c status/c
          max-question-length max-label-length min-options max-options
          (contract-out
+          [parse-kind (-> any/c kind/c)]
+          [kind->string (-> kind/c string?)]
           [struct limits ([max-upload-bytes natural-number/c] [storage-quota-bytes (or/c natural-number/c #f)]
                           [plan (or/c string? #f)])]
           [struct user ([id id/c] [email (or/c string? #f)] [email-verified? boolean?] [name string?]
@@ -64,8 +66,20 @@
 
 ;; An Id is a Natural: a database key (bigint).
 (define id/c exact-nonnegative-integer?)
-;; A Kind is "single" or "multi": how many options a vote may pick.
-(define kind/c (or/c "single" "multi"))
+;; A Kind is 'single or 'multi: how many options a vote may pick.
+(define kind/c (or/c 'single 'multi))
+
+;; Any -> Kind
+;; decodes the external name of a poll kind
+(define (parse-kind raw)
+  (match raw
+    ["single" 'single]
+    ["multi" 'multi]
+    [_ (domain-error! 'kind "kind must be single or multi")]))
+
+;; Kind -> String
+;; encodes a poll kind for persistence or transport
+(define (kind->string kind) (symbol->string kind))
 ;; A Time is a String: an ISO-8601 UTC timestamp, formatted by the database.
 (define time/c string?)
 ;; A Status is "active" or "suspended": whether a user may log in and use the app.
@@ -152,14 +166,14 @@
     (domain-error! 'slide "slide must be null or a positive integer"))
   (unless (and (string? question) (<= 1 (string-length question) max-question-length))
     (domain-error! 'question (format "question must be a string of 1 to ~a characters" max-question-length)))
-  (unless (member kind '("single" "multi")) (domain-error! 'kind "kind must be single or multi"))
+  (unless (memq kind '(single multi)) (domain-error! 'kind "kind must be single or multi"))
   (unless (and (list? options) (<= min-options (length options) max-options) (andmap option-draft? options))
     (domain-error! 'options (format "options must have ~a to ~a items" min-options max-options)))
-  (when (and (equal? kind "single") (ormap option-draft-exclusive? options))
+  (when (and (eq? kind 'single) (ormap option-draft-exclusive? options))
     (domain-error! 'options "exclusive options require multiple choice"))
   (unless (boolean? show-results?) (domain-error! 'show_results "show_results must be a boolean"))
   (unless (boolean? allow-additional?) (domain-error! 'allow_additional_answers "allow_additional_answers must be a boolean"))
-  (values slide (string->immutable-string question) (string->immutable-string kind)
+  (values slide (string->immutable-string question) kind
           options show-results? allow-additional?))
 
 ;; A PollDraft is a (poll-draft (or Id #f) String Kind [Listof OptionDraft] Boolean Boolean).
@@ -207,7 +221,7 @@
 ;; (or Kind #f) [Listof Id] -> (or 'single-choice #f)
 ;; identifies a single-choice ballot with multiple selections
 (define (choice-count-refusal kind ids)
-  (and (equal? kind "single") (pair? ids) (pair? (cdr ids)) 'single-choice))
+  (and (eq? kind 'single) (pair? ids) (pair? (cdr ids)) 'single-choice))
 
 ;; Kind [Listof Option] [Listof Id] -> (or 'single-choice 'invalid #f)
 ;; checks a ballot against the options offered by its run
@@ -286,9 +300,14 @@
 
 (module+ test
   (require rackunit)
+  (test-case "poll kinds round trip at the boundary"
+    (for ([kind '(single multi)])
+      (check-equal? (parse-kind (kind->string kind)) kind))
+    (check-exn exn:domain? (λ () (parse-kind "unknown")))
+    (check-exn exn:domain? (λ () (parse-kind 'single))))
   (test-case "poll drafts establish content invariants for every caller"
     (define options (list (option-draft " A " #f) (option-draft "B" #f)))
-    (define draft (poll-draft #f "Q" "single" options #f #f))
+    (define draft (poll-draft #f "Q" 'single options #f #f))
     (check-equal? (option-draft-label (car (poll-draft-options draft))) "A")
     (check-exn exn:domain? (λ () (option-draft " \t " #f)))
     (check-exn exn:domain? (λ () (option-draft (make-string 201 #\a) #f)))
@@ -298,12 +317,12 @@
     (check-exn exn:domain? (λ () (struct-copy poll-draft draft [slide 0])))
     (define exclusive (cons (option-draft "Neither" #t) options))
     (check-exn exn:domain? (λ () (struct-copy poll-draft draft [options exclusive])))
-    (check-true (poll-draft? (struct-copy poll-draft draft [kind "multi"] [options exclusive]))))
+    (check-true (poll-draft? (struct-copy poll-draft draft [kind 'multi] [options exclusive]))))
 
   (test-case "untrusted poll fields produce domain failures and text cannot change after parsing"
     (check-exn exn:domain? (λ () (make-option-draft #f #f)))
-    (check-exn exn:domain? (λ () (make-poll-draft #f #f "single" '() #f #f)))
-    (check-exn exn:domain? (λ () (make-poll-draft #f "Q" "unknown" '() #f #f)))
+    (check-exn exn:domain? (λ () (make-poll-draft #f #f 'single '() #f #f)))
+    (check-exn exn:domain? (λ () (make-poll-draft #f "Q" 'unknown '() #f #f)))
     (define raw (string-copy "Answer"))
     (define answer (option-draft raw #f))
     (string-fill! raw #\space)
@@ -311,18 +330,18 @@
     (check-true (immutable? (option-draft-label answer)))
     (define kind (string-copy "single"))
     (define question (string-copy "Q"))
-    (define draft (make-poll-draft #f question kind (list answer answer) #f #f))
+    (define draft (make-poll-draft #f question (parse-kind kind) (list answer answer) #f #f))
     (string-fill! kind #\space)
     (string-fill! question #\space)
-    (check-equal? (poll-draft-kind draft) "single")
+    (check-equal? (poll-draft-kind draft) 'single)
     (check-equal? (poll-draft-question draft) "Q"))
 
   (test-case "ballot refusal distinguishes choice count from invalid options"
     (define options (list (option 1 0 "Yes" #f) (option 2 1 "Neither" #t)))
-    (check-equal? (ballot-refusal "single" options '(1 2)) 'single-choice)
+    (check-equal? (ballot-refusal 'single options '(1 2)) 'single-choice)
     (for ([ids '(() (1 1) (3) (1 2))])
-      (check-equal? (ballot-refusal "multi" options ids) 'invalid))
-    (check-false (ballot-refusal "multi" options '(2))))
+      (check-equal? (ballot-refusal 'multi options ids) 'invalid))
+    (check-false (ballot-refusal 'multi options '(2))))
 
   (define b1 (ballots-cast (ballots-cast empty-ballots "a" '(1)) "b" '(1)))
 

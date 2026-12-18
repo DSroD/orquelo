@@ -1,0 +1,14 @@
+{
+  "id": 4,
+  "presentation_id": 7,
+  "slide": 5,
+  "position": 2,
+  "question": "What comes to mind?",
+  "kind": "word-cloud",
+  "options": [],
+  "has_runs": false,
+  "show_results": true,
+  "archived_at": null,
+  "allow_additional_answers": false,
+  "multiple_responses": true
+}

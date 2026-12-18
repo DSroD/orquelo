@@ -18,7 +18,7 @@
 ;; moderate, copy, results, owner; a deck the user cannot see is a 404, one they can see without the
 ;; capability a 403, and #:mutation adds a 410 once the session has ended.
 ;; JSON types: (string lo hi) (optional-string lo hi default) (integer) (id) (boolean) (optional-boolean default) (one-of s ...)
-;; (overlay-request) (slide pages) (slide-or-null pages) (strings lo hi item-lo item-hi) (distinct-integers) (question-text).
+;; (overlay-request) (slide pages) (slide-or-null pages) (strings lo hi item-lo item-hi) (distinct-integers) (question-text) (cloud-word).
 ;; #:form [in (ctor [field type] ...)] reads multipart: (text lo hi) (count lo hi) (file).
 ;; A malformed spec is a compile-time error.
 (require (for-syntax racket/base racket/string syntax/parse "../auth/access.rkt")
@@ -54,7 +54,7 @@
     (pattern ((~datum presentation-of) a:expr) #:with fn #'need-presentation-of #:with (arg ...) #'(a)))
 
   (define-syntax-class json-type
-    #:description "JSON field type (string, optional-string, integer, id, boolean, optional-boolean, one-of, overlay-request, slide, slide-or-null, strings, distinct-integers or question-text)"
+    #:description "JSON field type (string, optional-string, integer, id, boolean, optional-boolean, one-of, overlay-request, slide, slide-or-null, strings, distinct-integers, question-text or cloud-word)"
     #:attributes (fn (arg 1))
     (pattern ((~datum string) lo:expr hi:expr) #:with fn #'body-string #:with (arg ...) #'(lo hi))
     (pattern ((~datum optional-string) lo:expr hi:expr d:expr) #:with fn #'body-optional-string #:with (arg ...) #'(lo hi d))
@@ -68,7 +68,8 @@
     (pattern ((~datum slide-or-null) pages:expr) #:with fn #'body-slide-or-null #:with (arg ...) #'(pages))
     (pattern ((~datum strings) lo:expr hi:expr ilo:expr ihi:expr) #:with fn #'body-strings #:with (arg ...) #'(lo hi ilo ihi))
     (pattern ((~datum distinct-integers)) #:with fn #'body-distinct-ints #:with (arg ...) #'())
-    (pattern ((~datum question-text)) #:with fn #'body-question-text #:with (arg ...) #'()))
+    (pattern ((~datum question-text)) #:with fn #'body-question-text #:with (arg ...) #'())
+    (pattern ((~datum cloud-word)) #:with fn #'body-cloud-word #:with (arg ...) #'()))
 
   (define-syntax-class form-type
     #:description "form field type (text, count or file)"

@@ -1,6 +1,6 @@
 #lang racket/base
 ;; Pure derivations over session results: participation and the aggregated results CSV.
-(require racket/contract/base racket/list "domain.rkt")
+(require racket/contract/base racket/list "domain.rkt" "export.rkt")
 (provide (contract-out
           [run-participation (-> run-result? (or/c real? #f))]
           [average-participation (-> (listof run-result?) (or/c real? #f))]
@@ -47,7 +47,7 @@
     (define p (run-participation r))
     (list (session-code s) (session-label s) title (run-result-run-id r) (run-result-opened-at r)
           (run-result-closed-at r) (run-result-poll-id r) (run-result-slide r) (run-result-question r)
-          (kind->string (run-result-kind r)) (option-count-idx o) (option-count-label o) (option-count-count o)
+          (kind->string (run-result-kind r)) (option-count-idx o) (csv-answer (run-result-kind r) (option-count-label o)) (option-count-count o)
           (percent (option-count-count o) (run-result-total-voters r)) (run-result-total-voters r)
           (run-result-peak-audience r) (and p (fraction->string p)) (run-result-median-seconds r))))
 

@@ -24,10 +24,16 @@ export class Student {
     }
     await expect(this.page.getByText("Vote recorded")).toBeVisible();
   });
-  seesVotingClosed = ({ recorded }: { recorded: boolean }) => step("sees voting closed", async () => {
+  submitsWord = (word: string, count: number) => step(`submits "${word}"`, async () => {
+    await this.page.getByLabel("Your response").fill(word);
+    await this.page.getByRole("button", { name: "Submit response" }).click();
+    const recorded = count === 1 ? /^(1 )?response recorded/i : new RegExp(`^${count} responses recorded`, "i");
+    await expect(this.page.getByText(recorded)).toBeVisible();
+  });
+  seesVotingClosed = ({ recorded, wordCloud = false }: { recorded: boolean; wordCloud?: boolean }) => step("sees voting closed", async () => {
     const closed = this.page.getByRole("status").filter({ hasText: "Voting closed" });
     await expect(closed).toBeVisible();
-    if (recorded) await expect(closed).toContainText("Your vote was recorded.");
+    if (recorded) await expect(closed).toContainText(wordCloud ? "Your response was recorded." : "Your vote was recorded.");
   });
   asks = (text: string) => step(`asks "${text}"`, async () => {
     await this.page.getByRole("tab", { name: "Q&A" }).click();

@@ -141,12 +141,21 @@
 ;; Option -> JSExpr
 (define (option->jsexpr o) (hasheq 'id (option-id o) 'idx (option-idx o) 'label (option-label o) 'exclusive (option-exclusive? o)))
 
+;; JSObject Kind -> JSObject
+;; includes the configuration of a word-cloud poll in its definition and audience view
+(define (with-kind-config obj kind)
+  (match kind
+    [(word-cloud multiple?) (hash-set obj 'multiple_responses multiple?)]
+    [_ obj]))
+
 ;; Poll -> JSExpr
 (define (poll->jsexpr p)
-  (hasheq 'id (poll-id p) 'presentation_id (poll-presentation-id p) 'slide (or-null (poll-slide p))
-          'position (poll-position p) 'question (poll-question p) 'kind (kind->string (poll-kind p))
-          'options (map option->jsexpr (poll-options p)) 'has_runs (poll-has-runs? p)
-          'allow_additional_answers (poll-allow-additional? p) 'show_results (poll-show-results? p) 'archived_at (or-null (poll-archived-at p))))
+  (with-kind-config
+   (hasheq 'id (poll-id p) 'presentation_id (poll-presentation-id p) 'slide (or-null (poll-slide p))
+           'position (poll-position p) 'question (poll-question p) 'kind (kind->string (poll-kind p))
+           'options (map option->jsexpr (poll-options p)) 'has_runs (poll-has-runs? p)
+           'allow_additional_answers (poll-allow-additional? p) 'show_results (poll-show-results? p) 'archived_at (or-null (poll-archived-at p)))
+   (poll-kind p)))
 
 ;; SessionView -> JSExpr
 (define (session-view->jsexpr v)
@@ -176,7 +185,9 @@
   (match p
     [#f 'null]
     [(audience-poll id q kind open? choices)
-     (hasheq 'run_id id 'question q 'kind (kind->string kind) 'open open? 'options (map choice->jsexpr choices))]))
+     (with-kind-config
+      (hasheq 'run_id id 'question q 'kind (kind->string kind) 'open open? 'options (map choice->jsexpr choices))
+      kind)]))
 
 ;; ScreenOption -> JSExpr
 ;; the count is null until revealed
@@ -444,6 +455,8 @@
     (check-equal? (poll->jsexpr (poll 3 7 5 1 "Which are pure functions?" 'multi
                                       (list (option 101 0 "square" #f) (option 102 1 "random" #f) (option 103 2 "string-append" #f)) #f #f #f #f))
                   (fixture "poll.json"))
+    (check-equal? (poll->jsexpr (poll 4 7 5 2 "What comes to mind?" (word-cloud #t) '() #f #t #f #f))
+                  (fixture "word-cloud-poll.json"))
     (check-equal? (session-view->jsexpr
                    (session-view (session 4 7 "abcde23456" "vwxyz76543" "Class A" 1 "2026-11-15T10:00:00.000Z" #f)
                                  "https://orquelo.com/7/abcde23456" "https://orquelo.com/screen/7/vwxyz76543"))

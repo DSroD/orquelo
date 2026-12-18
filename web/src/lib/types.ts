@@ -1,6 +1,6 @@
 // Contract types; see docs/api.md. Fixtures in docs/api-fixtures/ must parse as these.
 export type ISOTime = string;
-export type PollKind = "single" | "multi";
+export type PollKind = "single" | "multi" | "word-cloud";
 
 // What the asking user may do with a deck; the owner has every flag. Seeing a deck at all means view.
 export interface Access { owner: boolean; edit: boolean; moderate: boolean; copy: boolean; results: boolean }
@@ -16,6 +16,7 @@ export interface Option extends OptionDraft { id: number; idx: number }
 export interface Poll {
   id: number; presentation_id: number; slide: number | null; position: number;
   question: string; kind: PollKind; options: Option[]; has_runs: boolean; show_results: boolean; allow_additional_answers: boolean;
+  multiple_responses?: boolean; // present on word clouds
   // set once archived: kept with its runs and results, but no longer offered in any session
   archived_at: ISOTime | null;
 }
@@ -48,6 +49,7 @@ export interface AudienceSnapshot {
   poll: null | {
     run_id: number; question: string; kind: PollKind; open: boolean;
     options: { id: number; label: string; exclusive: boolean }[];
+    multiple_responses?: boolean;
   };
   my_vote: number[] | null;
   qa: AudienceQA;

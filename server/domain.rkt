@@ -5,7 +5,10 @@
 (provide id/c kind/c time/c overlay/c status/c
          max-question-length max-label-length min-options max-options
          (contract-out
-          [parse-kind (-> any/c kind/c)]
+          [parse-kind (->* (any/c) (any/c) kind/c)]
+          [struct word-cloud ([multiple? boolean?])]
+          [struct cloud-word ([value string?])]
+          [make-cloud-word (-> any/c cloud-word?)]
           [kind->string (-> kind/c string?)]
           [struct limits ([max-upload-bytes natural-number/c] [storage-quota-bytes (or/c natural-number/c #f)]
                           [plan (or/c string? #f)])]
@@ -66,20 +69,51 @@
 
 ;; An Id is a Natural: a database key (bigint).
 (define id/c exact-nonnegative-integer?)
-;; A Kind is 'single or 'multi: how many options a vote may pick.
-(define kind/c (or/c 'single 'multi))
+;; Any Symbol -> Boolean
+;; validates a word cloud's submission mode
+(define (parse-word-cloud multiple? _)
+  (unless (boolean? multiple?)
+    (domain-error! 'multiple_responses "multiple_responses must be a boolean"))
+  multiple?)
 
-;; Any -> Kind
-;; decodes the external name of a poll kind
-(define (parse-kind raw)
+;; A WordCloud is a (word-cloud Boolean): whether participants may submit several words.
+(struct word-cloud (multiple?) #:transparent #:guard parse-word-cloud)
+
+;; A Kind is one of 'single, 'multi, or WordCloud.
+(define kind/c (or/c 'single 'multi word-cloud?))
+
+;; Any [Any] -> Kind
+;; decodes the external name of a poll kind and its word-cloud configuration
+(define (parse-kind raw [multiple? #f])
+  (when (and (member raw '("single" "multi")) multiple?)
+    (domain-error! 'multiple_responses "multiple_responses requires a word cloud"))
   (match raw
     ["single" 'single]
     ["multi" 'multi]
-    [_ (domain-error! 'kind "kind must be single or multi")]))
+    ["word-cloud" (word-cloud multiple?)]
+    [_ (domain-error! 'kind "kind must be single, multi or word-cloud")]))
 
 ;; Kind -> String
-;; encodes a poll kind for persistence or transport
-(define (kind->string kind) (symbol->string kind))
+;; encodes the public name of a poll kind
+(define (kind->string kind)
+  (if (word-cloud? kind) "word-cloud" (symbol->string kind)))
+
+;; Any Symbol -> String
+;; a word or short phrase, normalized so differently capitalized submissions count together
+(define (parse-cloud-word raw _)
+  (unless (string? raw) (domain-error! 'word "word must be a string"))
+  (define normalized (string-foldcase (string-trim raw)))
+  (unless (and (<= 1 (string-length normalized) 80)
+               (not (for/or ([c (in-string normalized)]) (eq? (char-general-category c) 'cc))))
+    (domain-error! 'word "word must contain 1 to 80 characters without control characters"))
+  (string->immutable-string normalized))
+
+;; A CloudWord is a (cloud-word String): a normalized, bounded response.
+(struct cloud-word (value) #:transparent #:guard parse-cloud-word)
+
+;; Any -> CloudWord
+;; parses a submitted word into a trusted response
+(define (make-cloud-word raw) (cloud-word raw))
 ;; A Time is a String: an ISO-8601 UTC timestamp, formatted by the database.
 (define time/c string?)
 ;; A Status is "active" or "suspended": whether a user may log in and use the app.
@@ -166,9 +200,14 @@
     (domain-error! 'slide "slide must be null or a positive integer"))
   (unless (and (string? question) (<= 1 (string-length question) max-question-length))
     (domain-error! 'question (format "question must be a string of 1 to ~a characters" max-question-length)))
-  (unless (memq kind '(single multi)) (domain-error! 'kind "kind must be single or multi"))
-  (unless (and (list? options) (<= min-options (length options) max-options) (andmap option-draft? options))
-    (domain-error! 'options (format "options must have ~a to ~a items" min-options max-options)))
+  (unless (or (memq kind '(single multi)) (word-cloud? kind))
+    (domain-error! 'kind "kind must be single, multi or word-cloud"))
+  (cond [(word-cloud? kind)
+         (unless (null? options) (domain-error! 'options "word clouds cannot have preset options"))
+         (when allow-additional? (domain-error! 'allow_additional_answers "word clouds cannot have editor-added options"))]
+        [else
+         (unless (and (list? options) (<= min-options (length options) max-options) (andmap option-draft? options))
+           (domain-error! 'options (format "options must have ~a to ~a items" min-options max-options)))])
   (when (and (eq? kind 'single) (ormap option-draft-exclusive? options))
     (domain-error! 'options "exclusive options require multiple choice"))
   (unless (boolean? show-results?) (domain-error! 'show_results "show_results must be a boolean"))
@@ -177,7 +216,8 @@
           options show-results? allow-additional?))
 
 ;; A PollDraft is a (poll-draft (or Id #f) String Kind [Listof OptionDraft] Boolean Boolean).
-;; interp. bounded poll content (min-options to max-options answers); exclusive answers require multi choice.
+;; interp. bounded poll content: choice polls have min-options to max-options answers, and exclusive
+;; answers require multi choice; word clouds have no predefined or editor-added answers.
 (struct poll-draft (slide question kind options show-results? allow-additional?)
   #:transparent #:guard parse-poll-draft)
 
@@ -226,7 +266,8 @@
 ;; Kind [Listof Option] [Listof Id] -> (or 'single-choice 'invalid #f)
 ;; checks a ballot against the options offered by its run
 (define (ballot-refusal kind options ids)
-  (or (choice-count-refusal kind ids)
+  (or (and (word-cloud? kind) 'invalid)
+      (choice-count-refusal kind ids)
       (and (or (null? ids) (check-duplicates ids)
                (for/or ([id (in-list ids)])
                  (define o (findf (λ (o) (= id (option-id o))) options))
@@ -305,6 +346,18 @@
       (check-equal? (parse-kind (kind->string kind)) kind))
     (check-exn exn:domain? (λ () (parse-kind "unknown")))
     (check-exn exn:domain? (λ () (parse-kind 'single))))
+  (test-case "word clouds establish their own configuration and response invariants"
+    (check-equal? (parse-kind "word-cloud") (word-cloud #f))
+    (check-equal? (parse-kind "word-cloud" #t) (word-cloud #t))
+    (check-equal? (kind->string (word-cloud #t)) "word-cloud")
+    (check-exn exn:domain? (λ () (parse-kind "multi" #t)))
+    (check-exn exn:domain? (λ () (word-cloud "yes")))
+    (define draft (make-poll-draft #f "Q" (word-cloud #f) '() #f #f))
+    (check-exn exn:domain? (λ () (struct-copy poll-draft draft [allow-additional? #t])))
+    (check-exn exn:domain? (λ () (struct-copy poll-draft draft [options (list (option-draft "x" #f))])))
+    (check-equal? (cloud-word-value (make-cloud-word "  Straße  ")) "strasse")
+    (for ([invalid (list "" "  " #f (string #\nul) (make-string 81 #\a))])
+      (check-exn exn:domain? (λ () (make-cloud-word invalid)))))
   (test-case "poll drafts establish content invariants for every caller"
     (define options (list (option-draft " A " #f) (option-draft "B" #f)))
     (define draft (poll-draft #f "Q" 'single options #f #f))

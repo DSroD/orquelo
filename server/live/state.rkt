@@ -340,13 +340,16 @@
 
 ;; PollRun -> AudiencePoll
 (define (audience-poll-of run)
-  (audience-poll (poll-run-id run) (poll-run-question run) (poll-run-kind run) (run-open? run) (choices run)))
+  (audience-poll (poll-run-id run) (poll-run-question run) (poll-run-kind run) (run-open? run)
+                 (if (word-cloud? (poll-run-kind run)) '() (choices run))))
 
 ;; PollRun Boolean -> [Listof ScreenOption]
-;; the options with their counts, which stay hidden (#f) until revealed
+;; choices keep their counts hidden (#f) until revealed; words also keep their labels hidden
 (define (screen-options run revealed?)
-  (for/list ([t (tallies run)])
-    (screen-option (tally-id t) (tally-label t) (and revealed? (tally-count t)))))
+  (if (and (word-cloud? (poll-run-kind run)) (not revealed?))
+      '()
+      (for/list ([t (tallies run)])
+        (screen-option (tally-id t) (tally-label t) (and revealed? (tally-count t))))))
 
 ;; PollRun Boolean -> ScreenPoll
 (define (screen-poll-of run revealed?)
@@ -510,6 +513,20 @@
     (check-equal? (js fixture-state 'screen "x") (fixture "screen-unrevealed.json"))
     (check-equal? (js (step fixture-state (overlay-set (qr-overlay))) 'screen "x") (fixture "screen-qr.json"))
     (check-equal? (js fixture-state 'moderator "x") (fixture "moderator.json")))
+
+  (test-case "word-cloud projections keep other participants' words private until reveal"
+    (define cloud-run
+      (poll-run 13 4 "What comes to mind?" (word-cloud #t) "2026-11-15T10:20:00.000Z" #f
+                (list (option 104 0 "recursion" #f) (option 105 1 "lists" #f))
+                (votes->ballots (list (vote "p0" '(104)) (vote "p1" '(104 105)))) #f))
+    (define hidden (initial-state sess pres (list cloud-run) #f aud-url scr-url))
+    (define revealed (step hidden (run-visibility-set 13 #t)))
+    (check-equal? (js hidden 'audience "p0") (fixture "word-cloud-audience.json"))
+    (check-equal? (js revealed 'audience "p0") (js hidden 'audience "p0"))
+    (check-equal? (hash-ref (js hidden 'audience "p2") 'my_vote) 'null)
+    (check-equal? (js hidden 'screen "x") (fixture "word-cloud-screen-unrevealed.json"))
+    (check-equal? (js revealed 'screen "x") (fixture "word-cloud-screen.json"))
+    (check-equal? (counts-of (open-js-overlay hidden)) '(2 1)))
 
   (test-case "idle state"
     (check-false (latest-run idle))

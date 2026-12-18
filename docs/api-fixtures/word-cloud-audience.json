@@ -1,0 +1,27 @@
+{
+  "session": {
+    "code": "abcde23456",
+    "label": "Class A"
+  },
+  "presentation": {
+    "id": 7,
+    "title": "Intro to HtDP"
+  },
+  "poll": {
+    "run_id": 13,
+    "question": "What comes to mind?",
+    "kind": "word-cloud",
+    "open": true,
+    "options": [],
+    "multiple_responses": true
+  },
+  "my_vote": [
+    104
+  ],
+  "qa": {
+    "enabled": false,
+    "open": false,
+    "started": false,
+    "questions": []
+  }
+}

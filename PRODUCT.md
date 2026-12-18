@@ -55,7 +55,7 @@ The backend is deliberately Racket in HtDP style, as a teaching showcase.
 
 ## Capabilities and Constraints
 
-- Poll kinds: single and multi choice, 2–30 options, long labels.
+- Poll kinds: single and multi choice (2–30 options, long labels) and word clouds (one or multiple text responses per student).
 - A run can be resumed (votes kept), or a fresh vote started.
 - Overlays on the screen: slide only, QR code, or poll results (hidden until revealed).
 - **Audience UI:** phone-first, works at 360px, touch targets ≥48px.

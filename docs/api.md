@@ -52,7 +52,8 @@ PresentationListItem = Presentation & {live_sessions:int}
 OptionDraft  = {label:string, exclusive:bool}
 Option       = {id, idx, label, exclusive:bool}                       // idx 0-based, display order
 Poll         = {id, presentation_id, slide: int|null, position, question,
-                kind: "single"|"multi", options: [Option], has_runs: bool,
+                kind: "single"|"multi"|"word-cloud", options: [Option], has_runs: bool,
+                multiple_responses?: bool,            // present only for word-cloud
                 show_results: bool, allow_additional_answers: bool,
                                                       // open the poll with its results already shown on the screen
                 archived_at: ISOTime|null}            // null = active; only polls with runs can be archived
@@ -67,7 +68,8 @@ Question     = {id, text, status:"pending"|"answered"|"dismissed", created_at, u
 | `GET /healthz` | – | `200 text/plain "ok"`. Process liveness only, **no DB call** (the probe is shared by liveness and readiness, and the image smoke test runs without a DB) |
 | `GET /api/s/:pid/:code` | – | `200 {presentation:{id,title,page_count}, session:{code,label}}` · 404 · 410 |
 | `GET /api/s/:pid/:code/stream?role=audience` | – | SSE (below) · 400 for any other `role` (`screen` included) · 404 · 410 |
-| `POST /api/s/:pid/:code/vote` | `{run_id:int, option_ids:[int]}` | `200 {run_id, option_ids}` · 404 · 410 · 409 `poll_not_open` (not the session's open run) · 422 (empty, duplicates, >1 for `single`, option not in this run, exclusive option combined with any other choice) |
+| `POST /api/s/:pid/:code/vote` | `{run_id:int, option_ids:[int]}` | `200 {run_id, option_ids}` · 404 · 410 · 409 `poll_not_open` (not the session's open run) · 422 (empty, duplicates, >1 for `single`, option not in this run, exclusive option combined with any other choice, word-cloud run) |
+| `POST /api/s/:pid/:code/words` | `{run_id:int, word:string}` | `200 {run_id, option_ids}` (all this participant's recorded response IDs) · 404 · 410 · 409 `poll_not_open` · 422 (invalid response, wrong poll kind or response limit) |
 | `POST /api/s/:pid/:code/qa` | `{text:string}` | `201 Question` · 404 · 410 · 409 `qa_disabled` / `qa_not_open` · 422 · 429 `qa_rate_limited` / `qa_question_limit` |
 | `GET /api/screen/:pid/:screen_code` | – | `200 {presentation:{id,title,page_count}, session:{code,label}}` (`code` = audience code, for the QR) · 404 · 410 |
 | `GET /api/screen/:pid/:screen_code/stream` | Optional query `viewer` (32 lowercase hexadecimal characters generated per tab) | SSE, role screen (below) · 404 · 410 |
@@ -144,7 +146,7 @@ The access needed is in brackets: view, edit, moderate, results, copy, owner.
 | `DELETE /api/decks/:id` [owner] | – | `204`. Deletes the deck with its sessions, runs, votes, polls and shares, and its stored PDF. 409 `session_live` while any of its sessions has not ended: the stage never loses its deck mid-lecture |
 | For a disabled owned deck, an edition may include `disabled:true` in the detail response. The owner can still retrieve the PDF and session results, end a session, or delete the deck. Changes, copying, sharing and live actions return `409 deck_disabled`, and public session endpoints return 404. | | |
 | `GET /api/decks/:id/pdf` [view] | – | `200 application/pdf` |
-| `POST /api/decks/:id/polls` [edit] | `{slide, question, kind, options:[OptionDraft], show_results?:bool, allow_additional_answers?:bool}` (both flags default `false`) | `201 Poll` (`position` = max+1 within (presentation, slide)) |
+| `POST /api/decks/:id/polls` [edit] | `{slide, question, kind, options:[OptionDraft], show_results?:bool, allow_additional_answers?:bool, multiple_responses?:bool}` (flags default `false`) | `201 Poll` (`position` = max+1 within (presentation, slide)) |
 | `PUT /api/polls/:poll_id` [edit] | same as POST (full replace; option order = array order) | `200 Poll` · 409 `poll_has_runs` |
 | `PATCH /api/polls/:poll_id` [edit] | `{show_results:bool}` | `200 Poll`. A display setting, so it stays editable after the poll has runs |
 | `DELETE /api/polls/:poll_id` [edit] | – | `204` · 409 `poll_has_runs` |
@@ -192,7 +194,7 @@ All `/api/sessions/:code/*` mutations on an ended session → 410.
 - `peak_audience` is the most audience connections at once, in the session or while the run was open (a resumed run continues its peak).
 - `participation` is `total_voters / peak_audience` as a 0..1 fraction capped at 1; `summary.avg_participation` is its mean over the runs that have one.
 - `median_seconds_to_vote` is the median seconds from the run opening to a voter's first vote; changing a vote does not move it.
-- `changed_votes` / `changed_voters`: answers changed to a different option set, and the voters who did so.
+- `changed_votes` / `changed_voters`: answers changed to a different option set, and the voters who did so. Word-cloud submissions leave these counters at zero.
 - Any `|null` field is `null` when unknown: sessions and votes from before engagement tracking, runs without a peak or without votes.
 
 ### Stage, overlays and runs
@@ -221,6 +223,8 @@ Definition inputs use structured `OptionDraft` entries. `exclusive:true` is vali
 
 A new run gets its own option IDs and an ordered snapshot of the definition. Treat definition option IDs and run option IDs as separate namespaces; voting uses run option IDs returned by open/resume or the live stream. “Allow additional answers” is opt-in before the definition has runs, then immutable alongside its options. Editors may append to an opted-in open run; moderators without edit rights may not. Existing ballots remain valid and unchanged. Participants may explicitly revote after seeing additions. The 30-option cap includes additions. Closing/resuming retains the run’s options; starting another run copies only the reusable definition. Results and CSV read run snapshots, so no addition changes earlier runs or another session.
 
+Word-cloud definitions use `kind: "word-cloud"`, `options: []`, and `allow_additional_answers: false`. The `multiple_responses` flag permits up to 30 distinct responses per participant when true, or one when false. Each submission adds a short word or phrase (1–80 characters after trimming and case folding, without control characters). Submitting the same normalized text again is idempotent. A participant cannot replace a recorded response. The run groups identical normalized responses and counts distinct participants per response. Word clouds use the same reveal, close, resume, fresh-run and export behavior as choice polls. Their counted response labels appear in the results `options` array and CSV option columns. CSV exports prefix response labels beginning with `=`, `+`, `@` or `-` with an apostrophe to prevent spreadsheet formula evaluation.
+
 ### SSE
 - Headers: `Content-Type: text/event-stream`, `Cache-Control: no-cache`, `X-Accel-Buffering: no`. The first bytes are `retry: 3000\n\n`.
 - The server sends `event: snapshot\ndata: <json>\n\n` immediately on connect, then whenever that subscriber's projection **changes**. The hub stores the last-sent jsexpr per subscriber and skips equal ones, so other students' votes generate no audience traffic.
@@ -233,7 +237,8 @@ Snapshot payloads:
 ```
 audience = {
   session: {code, label}, presentation: {id, title},
-  poll: null | {run_id, question, kind, open: bool, options: [{id, label, exclusive:bool}]},  // the open run only
+  poll: null | {run_id, question, kind, open: bool, options: [{id, label, exclusive:bool}],
+                multiple_responses?:bool},  // open run only; multiple_responses only for word-cloud
   qa: {enabled:bool, open:bool, started:bool, questions:[Question]},                       // this participant only
   my_vote: null | [option_id]                                                // this participant, open run
 }
@@ -266,10 +271,12 @@ The editor projection omits `screen_pages` and sets `session.screen_code`, `scre
 
 The audience sees a poll only while the open run is open: with no open run, `poll` and `my_vote` are `null` (results are on the projector only).
 
-`count` = participants that chose the option. `total_voters` = distinct participants in the run. The frontend computes percent = count / total_voters (largest-remainder rounding for `single`, plain rounding for `multi`). The API orders options by `idx`. The screen may rank them after results are revealed.
+For a word-cloud run, the audience `options` array is empty and `my_vote` contains only the participant's recorded response IDs. The screen's `options` array is also empty until revealed, then contains the response labels and counts. Revealed word clouds update as submissions arrive and use their own rendering instead of automatic page rotation.
+
+`count` = participants that chose the option or submitted the normalized response. `total_voters` = distinct participants in the run. The frontend computes percent = count / total_voters (largest-remainder rounding for `single`, plain rounding for `multi` and `word-cloud`). The API orders options by `idx`. The screen may rank them after results are revealed.
 
 An absent `rotation` means automatic paging with zero presenter advances. `advance` counts Next page commands for the current poll display, including while paused. It resets with pause state when the run, overlay, or result visibility changes. The screen lays out pages for its own viewport.
 
 `screen_pages` is present only while connected projectors have reported pages for the current poll view. Entries are sorted by `total`, then `page`. A report ends with its stream or when the displayed poll, visibility or open status changes. On close, the projector refreshes its tally and returns to page one with its pause state intact.
 
-Contract fixtures: `docs/api-fixtures/` also includes `audience-qa.json`, `moderator-qa.json`, `screen-qa.json`, `screen-qa-question.json` and `editor.json`. The original examples cover polling, idle states and QR display. A rackunit test checks that the projection output has the same key structure; vitest checks that `web/src/lib/types.ts` parses them.
+Contract fixtures: `docs/api-fixtures/` also includes `audience-qa.json`, `moderator-qa.json`, `screen-qa.json`, `screen-qa-question.json`, `editor.json`, and word-cloud poll, audience and screen examples. The original examples cover polling, idle states and QR display. A rackunit test checks that the projection output has the same key structure; vitest checks that `web/src/lib/types.ts` parses them.

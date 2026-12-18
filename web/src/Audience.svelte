@@ -19,6 +19,11 @@
   const pendingReceipt = $derived(receipt?.runId === poll?.run_id && receipt?.previous.includes(voteKey) ? receipt : null);
   const voted = $derived(pendingReceipt?.ids ?? s.snap?.my_vote ?? null);
   const multi = $derived(poll?.kind === "multi");
+  const wordCloud = $derived(poll?.kind === "word-cloud");
+  const responseCount = $derived(voted?.length ?? 0);
+  const responseLimit = $derived(poll?.multiple_responses ? 30 : 1);
+  const runId = $derived(poll?.run_id);
+  let word = $state("");
   let activity = $state<"poll" | "qa">("poll");
   const hasQA = $derived(!!s.snap?.qa?.enabled && s.snap.qa.started);
   const exclusivePicked = $derived(poll?.options.some((o) => o.exclusive && picked.includes(o.id)) ?? false);
@@ -46,42 +51,56 @@
     picked = untrack(() => [...(voted ?? [])]);
     error = "";
   });
+  $effect(() => {
+    runId;
+    word = "";
+  });
 
   const dirty = $derived(
-    picked.length > 0 && (picked.length !== (voted?.length ?? 0) || picked.some((id) => !voted?.includes(id))),
+    !wordCloud && picked.length > 0 && (picked.length !== (voted?.length ?? 0) || picked.some((id) => !voted?.includes(id))),
   );
 
   function submit(ids: number[]) {
     if (!poll?.open) return;
     const id = poll.run_id;
-    void pend.run(`vote:${id}`, () => send(id, ids));
+    void pend.run(`vote:${id}`, () => send(id, { option_ids: ids }));
   }
-  async function send(runId: number, ids: number[]) {
+  function submitWord(e: SubmitEvent) {
+    e.preventDefault();
+    if (!poll?.open || !word.trim() || responseCount >= responseLimit) return;
+    const id = poll.run_id;
+    void pend.run(`vote:${id}`, () => send(id, { word: word.trim() }));
+  }
+  async function send(runId: number, body: { option_ids: number[] } | { word: string }) {
+    const isWord = "word" in body;
     const previous = pendingReceipt ? [...pendingReceipt.previous, ballotKey(pendingReceipt.ids)] : [voteKey];
     error = "";
     try {
-      const vote = await post<VoteResponse>(`/api/s/${pid}/${code}/vote`, { run_id: runId, option_ids: ids });
+      const vote = await post<VoteResponse>(`/api/s/${pid}/${code}/${isWord ? "words" : "vote"}`, { run_id: runId, ...body });
       if (closed && closed.runId === vote.run_id) closed = { ...closed, outcome: "voted" };
       // A successful response can overtake snapshots for this and earlier ballots.
       const seen = previous.lastIndexOf(voteKey);
       if (poll?.run_id === vote.run_id && seen !== -1) {
         receipt = { runId: vote.run_id, previous: previous.slice(seen), ids: vote.option_ids };
       }
+      if (isWord && poll?.run_id === runId) word = "";
     } catch (e) {
       if (poll?.run_id !== runId) return;
       error = e instanceof ApiError && e.error === "poll_not_open"
         ? "Voting just closed."
-        : "Couldn’t send your vote. Try again.";
+        : isWord && e instanceof ApiError && e.status === 422 ? e.message
+        : isWord ? "Couldn’t send your response. Try again." : "Couldn’t send your vote. Try again.";
     }
   }
 
   // Remember the poll that just disappeared so the phone says "voting closed" instead of silently going idle.
-  type Closed = { runId: number; question: string; outcome: "voted" | "unchanged" | "unsent" | "none" };
+  type Closed = { runId: number; question: string; wordCloud: boolean; outcome: "voted" | "unchanged" | "unsent" | "none" };
   let closed = $state<Closed | null>(null);
   let last: Closed | null = null;
   $effect(() => {
     if (poll) {
-      last = { runId: poll.run_id, question: poll.question, outcome: voted ? (dirty ? "unchanged" : "voted") : picked.length ? "unsent" : "none" };
+      const unsent = wordCloud ? !!word.trim() : voted ? dirty : picked.length > 0;
+      last = { runId: poll.run_id, question: poll.question, wordCloud, outcome: voted ? (unsent ? "unchanged" : "voted") : unsent ? "unsent" : "none" };
       closed = null;
     } else if (last) { closed = last; last = null; }
   });
@@ -136,7 +155,12 @@
         <h1>Voting closed</h1>
         <p class="q">{closed.question}</p>
         <p class="muted">
-          {#if closed.outcome === "voted"}Your vote was recorded.
+          {#if closed.wordCloud}
+            {#if closed.outcome === "voted"}Your response was recorded.
+            {:else if closed.outcome === "unchanged"}Your previous responses were recorded. Your latest response wasn’t sent.
+            {:else if closed.outcome === "unsent"}Your response wasn’t recorded.
+            {:else}You didn't respond this time.{/if}
+          {:else if closed.outcome === "voted"}Your vote was recorded.
           {:else if closed.outcome === "unchanged"}Your previous vote was recorded. Your changes weren’t sent.
           {:else if closed.outcome === "unsent"}Your selection wasn’t recorded.
           {:else}You didn't vote this time.{/if}
@@ -145,6 +169,24 @@
       </section>
     {:else if !poll}
       <section class="center"><h1>Nothing to answer right now</h1><p class="muted">Follow the screen. A question will appear here when the presenter opens one.</p></section>
+    {:else if wordCloud}
+      <section class="poll">
+        <h1 dir="auto">{poll.question}</h1>
+        <p class="hint" class:ok={responseCount > 0 && !busy} aria-live="polite">
+          {#if busy}Sending response…
+          {:else if responseCount > 0}{poll.multiple_responses ? `${responseCount} response${responseCount === 1 ? "" : "s"} recorded` : "Response recorded"}
+          {:else}Enter a word or short phrase.{/if}
+        </p>
+        {#if poll.open && responseCount < responseLimit}
+          <form class="word-form" onsubmit={submitWord}>
+            <label class="f">Your response<input type="text" dir="auto" bind:value={word} maxlength="80" required disabled={busy} /></label>
+            <button type="submit" class="btn primary" disabled={busy || !word.trim()}>Submit response</button>
+          </form>
+        {:else if responseCount >= responseLimit}
+          <p class="muted">{poll.multiple_responses ? "You’ve reached the response limit." : "Watch the screen for results."}</p>
+        {/if}
+        {#if error}<p class="err" role="alert">{error}</p>{/if}
+      </section>
     {:else}
       <section class="poll">
         <h1 dir="auto">{poll.question}</h1>
@@ -200,6 +242,9 @@
   .hint { color: var(--dim); font-stretch: 75%; }
   .hint.ok { color: var(--green); }
   .opts { display: flex; flex-direction: column; gap: 8px; }
+  .word-form { display: grid; gap: 12px; }
+  .word-form input { width: 100%; min-height: 48px; font-size: 1rem; }
+  .word-form .btn { min-height: 52px; }
   .sticky {
     position: sticky; bottom: 0; margin: 0 -16px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
     background: var(--bg); border-top: 1px solid var(--line);

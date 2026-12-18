@@ -382,6 +382,20 @@
     (set-user-status! db uid "suspended")
     (check-equal? (resp-status (rpc (tokens-access pair) "ping")) 401))
 
+  (test-case "MCP creates and replaces word clouds"
+    (define created (tool token "create_poll"
+                          (poll-args deck 1 (hasheq 'kind "word-cloud" 'options '() 'multiple_responses #t))))
+    (check-false (error-of created))
+    (define cloud (structured created))
+    (check-equal? (hash-ref cloud 'kind) "word-cloud")
+    (check-true (hash-ref cloud 'multiple_responses))
+    (define id (hash-ref cloud 'id))
+    (define args (hash-set* (replace-args id 'null) 'kind "word-cloud" 'options '()))
+    (define replaced (tool token "replace_poll" args))
+    (check-false (error-of replaced))
+    (check-false (hash-ref (structured replaced) 'multiple_responses))
+    (check-false (error-of (tool token "delete_poll" (hasheq 'poll_id id)))))
+
   (test-case "Origin, method and notifications"
     (check-equal? (resp-status (http "POST" "/mcp" #:origin "https://evil.example" #:headers (bearer token)
                                      #:json (hasheq 'jsonrpc "2.0" 'id 1 'method "ping")))

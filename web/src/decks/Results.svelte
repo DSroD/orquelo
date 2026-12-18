@@ -3,6 +3,7 @@
   import Crumbs from "../components/Crumbs.svelte";
   import { formatDuration, formatParticipation, formatSeconds, NONE } from "../lib/results";
   import BarList from "../components/BarList.svelte";
+  import WordCloud from "../components/WordCloud.svelte";
   import { slug } from "../lib/slug";
   import { localDateTime, localTime } from "../lib/time";
   import type { SessionResults } from "../lib/types";
@@ -75,6 +76,7 @@
           <span title={r.median_seconds_to_vote === null ? NOT_RECORDED : undefined}>median {formatSeconds(r.median_seconds_to_vote)}</span>
           <span title={r.changed_voters === null ? NOT_RECORDED : undefined}>changed {num(r.changed_voters)}</span>
         </p>
+        {#if r.kind === "word-cloud"}<WordCloud options={r.options} />{/if}
         <BarList options={r.options} total={r.total_voters} kind={r.kind} />
       </section>
     {:else}

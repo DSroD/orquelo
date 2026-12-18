@@ -12,6 +12,7 @@
   import AddOption from "./live/AddOption.svelte";
   import QAPanel from "./live/QAPanel.svelte";
   import BarList from "../components/BarList.svelte";
+  import WordCloud from "../components/WordCloud.svelte";
   import Dock from "./live/Dock.svelte";
   import PollRow from "./live/PollRow.svelte";
   import RotationControls from "./live/RotationControls.svelte";
@@ -120,7 +121,8 @@
       <h2 id="editor-vote-h" class="rule">Current vote</h2>
       {#if session.open_run}
         <h3>{session.open_run.question}</h3>
-        <BarList options={session.open_run.options} total={session.open_run.total_voters} kind={session.open_run.kind} />
+        {#if session.open_run.kind === "word-cloud"}<WordCloud options={session.open_run.options} />
+        {:else}<BarList options={session.open_run.options} total={session.open_run.total_voters} kind={session.open_run.kind} />{/if}
         {#if session.open_run.allow_additional_answers}
           {#key session.open_run.run_id}<AddOption {code} run={session.open_run} {ended} />{/key}
         {:else}<p class="muted">Additional answers are disabled for this poll.</p>{/if}

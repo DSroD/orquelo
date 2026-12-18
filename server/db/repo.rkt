@@ -1,7 +1,7 @@
 #lang racket/base
 ;; Deck, poll, session and vote persistence. Each define-query is one statement; functions take a connection first and
 ;; return domain structs (never hashes). Timestamps are formatted in SQL with iso(); SQL NULL becomes #f.
-(require racket/contract/base racket/list racket/match racket/vector db "accounts.rkt" "query.rkt" "../live/codes.rkt" "../auth/access.rkt" "../domain.rkt" "../pdf.rkt")
+(require racket/contract/base racket/list racket/match racket/vector db "accounts.rkt" "query.rkt" "poll-kind.rkt" "../live/codes.rkt" "../auth/access.rkt" "../domain.rkt" "../pdf.rkt")
 (provide limit-refusal/c limits-of/c
          (contract-out
           [add-presentation! (-> connection? limits-of/c id/c string? id/c natural-number/c (or/c id/c limit-refusal/c))]
@@ -52,6 +52,7 @@
           [run-votes (-> connection? id/c (listof vote?))]
           [append-run-option! (-> connection? id/c id/c option-draft? (or/c option? 'poll-not-open 'not-allowed 'too-many 'invalid))]
           [cast-vote! (-> connection? id/c string? id/c string? (listof id/c) (or/c 'ok 'poll-not-open 'invalid))]
+          [submit-word! (-> connection? id/c string? id/c string? cloud-word? (or/c (listof id/c) 'poll-not-open 'invalid))]
           [run-poll-kind (-> connection? id/c (or/c kind/c #f))]
           [participant-option-ids (-> connection? id/c string? (listof id/c))]
           [record-peaks! (-> connection? string? natural-number/c (or/c id/c #f) natural-number/c void?)]
@@ -285,7 +286,7 @@
 ;; options are attached separately (see with-options)
 (define (row->poll r)
   (match-define (vector id pid slide position question kind has-runs? show-results? archived allow-additional?) r)
-  (poll id pid (nul slide) position question (parse-kind kind) '() has-runs? show-results? (nul archived) allow-additional?))
+  (poll id pid (nul slide) position question (db->kind kind) '() has-runs? show-results? (nul archived) allow-additional?))
 
 ;; Vector -> Option
 (define (row->option r) (match-define (vector id idx label exclusive?) r) (option id idx label exclusive?))
@@ -347,7 +348,7 @@
   (define id
     (call-with-transaction c
       (λ ()
-        (define id (insert-poll-row c pid slide (next-position c pid slide) question (kind->string kind) show-results? allow-additional?))
+        (define id (insert-poll-row c pid slide (next-position c pid slide) question (kind->db kind) show-results? allow-additional?))
         (insert-options! c id labels)
         id)))
   (get-poll c id))
@@ -382,7 +383,7 @@
           [_ #:when (poll-ever-run? c id) 'has-runs]
           [(cons pid old-slide)
            (define pos (if (equal? old-slide slide) (poll-position c id) (next-position c pid slide)))
-           (update-poll-row! c id slide pos question (kind->string kind) show-results? allow-additional?)
+           (update-poll-row! c id slide pos question (kind->db kind) show-results? allow-additional?)
            (delete-options! c id)
            (insert-options! c id labels)
            'ok]))))
@@ -506,7 +507,7 @@
 ;; options and votes are attached separately (see complete-run)
 (define (row->run r)
   (match-define (vector id poll-id question kind opened closed allow-additional?) r)
-  (poll-run id poll-id question (parse-kind kind) opened (nul closed) '() empty-ballots allow-additional?))
+  (poll-run id poll-id question (db->kind kind) opened (nul closed) '() empty-ballots allow-additional?))
 
 (define-query (insert-run! c session-id poll-id) #:maybe-value
   "INSERT INTO poll_runs (session_id, poll_id, opened_at, allow_additional_answers)
@@ -566,7 +567,14 @@
 ;; Connection (or PollRun #f) -> (or PollRun #f)
 ;; adds the run's snapshot options and the votes cast so far
 (define (complete-run c r)
-  (and r (struct-copy poll-run r [options (run-options c (poll-run-id r))] [votes (votes->ballots (run-votes c (poll-run-id r)))])))
+  (and r
+       (let* ([votes (votes->ballots (run-votes c (poll-run-id r)))]
+              [options (run-options c (poll-run-id r))])
+         ;; Read votes first so options always include every referenced word, even during live submissions.
+         (struct-copy poll-run r [votes votes]
+                      [options (if (word-cloud? (poll-run-kind r))
+                                   (filter (λ (o) (positive? (ballots-tally votes (option-id o)))) options)
+                                   options)]))))
 
 ;; Connection Id -> (or PollRun #f)
 (define (get-run c run-id) (complete-run c (run-row c run-id)))
@@ -601,7 +609,7 @@
 
 ;; Vector -> Kind
 ;; decodes a query selecting only the poll kind
-(define (row->kind row) (parse-kind (vector-ref row 0)))
+(define (row->kind row) (db->kind (vector-ref row 0)))
 
 (define-query (lock-open-run c run-id code pid) #:maybe-row row->kind
   "SELECT p.kind FROM poll_runs r JOIN polls p ON p.id=r.poll_id JOIN lecture_sessions s ON s.id = r.session_id
@@ -644,6 +652,43 @@
           (unless (= 1 (insert-vote-option! c run-id participant o)) (reject! 'invalid)))
         'ok))))
 
+;; Connection Id String Id -> (or Kind #f)
+;; serializes word submissions with each other and with closure
+(define-query (lock-open-word-run c run-id code pid) #:maybe-row row->kind
+  "SELECT p.kind FROM poll_runs r JOIN polls p ON p.id=r.poll_id JOIN lecture_sessions s ON s.id=r.session_id
+   WHERE r.id=$1 AND s.code=$2 AND s.presentation_id=$3 AND r.closed_at IS NULL AND s.ended_at IS NULL FOR UPDATE OF r")
+
+;; Connection Id String -> (or Id #f)
+;; finds the normalized word already submitted to this run
+(define-query (find-word-option c run-id word) #:maybe-value
+  "SELECT id FROM run_options WHERE poll_run_id=$1 AND label=$2")
+
+;; Connection Id -> Natural
+;; gives the position of the next word in the run
+(define-query (next-word-position c run-id) #:value
+  "SELECT coalesce(max(idx)+1, 0) FROM run_options WHERE poll_run_id=$1")
+
+;; Connection Id String Id String CloudWord -> (or [Listof Id] 'poll-not-open 'invalid)
+;; adds a distinct word to a participant's ballot, idempotently; checks their cap inside the run lock
+(define (submit-word! c run-id code pid participant word)
+  (with-handlers ([reject? reject-reason])
+    (call-with-transaction c
+      (λ ()
+        (unless (lock-vote-session c code pid) (reject! 'poll-not-open))
+        (define kind (or (lock-open-word-run c run-id code pid) (reject! 'poll-not-open)))
+        (unless (word-cloud? kind) (reject! 'invalid))
+        (define previous (participant-option-ids c run-id participant))
+        (define label (cloud-word-value word))
+        (define existing (find-word-option c run-id label))
+        (cond
+          [(member existing previous) previous]
+          [(>= (length previous) (if (word-cloud-multiple? kind) 30 1)) (reject! 'invalid)]
+          [else
+           (define id (or existing (option-id (insert-run-option! c run-id (next-word-position c run-id) label #f))))
+           (upsert-vote! c run-id participant #f)
+           (unless (= 1 (insert-vote-option! c run-id participant id)) (reject! 'invalid))
+           (sort (cons id previous) <)])))))
+
 (define-query (run-poll-kind c run-id) #:maybe-row row->kind
   "SELECT pl.kind FROM poll_runs r JOIN polls pl ON pl.id=r.poll_id WHERE r.id=$1")
 
@@ -674,11 +719,13 @@
       (match (lock-run-for-addition c session-id run-id)
         [#f 'poll-not-open]
         [(vector #f _) 'not-allowed]
-        [(vector _ kind)
+        [(vector _ raw-kind)
+         (define kind (db->kind raw-kind))
          (define options (run-options c run-id))
-         (cond [(>= (length options) 30) 'too-many]
+         (cond [(word-cloud? kind) 'not-allowed]
+               [(>= (length options) 30) 'too-many]
                [(or (not (<= 1 (string-length (option-draft-label draft)) 200))
-                    (and (eq? (parse-kind kind) 'single) (option-draft-exclusive? draft))) 'invalid]
+                    (and (eq? kind 'single) (option-draft-exclusive? draft))) 'invalid]
                [else (insert-run-option! c run-id (length options)
                                         (option-draft-label draft) (option-draft-exclusive? draft))])]))))
 
@@ -720,7 +767,7 @@
 ;; a run's statistics, options attached separately; keyed by run id
 (define (row->run-result r)
   (match-define (vector id poll-id slide question kind opened closed peak voters median changed) r)
-  (cons id (run-result id poll-id (nul slide) question (parse-kind kind) opened (nul closed) voters (nul peak) (nul median) (nul changed) '())))
+  (cons id (run-result id poll-id (nul slide) question (db->kind kind) opened (nul closed) voters (nul peak) (nul median) (nul changed) '())))
 
 (define-query (run-result-rows c session-id) #:rows row->run-result
   "SELECT r.id, r.poll_id, pl.slide, pl.question, pl.kind, iso(r.opened_at), iso(r.closed_at), r.peak_audience,

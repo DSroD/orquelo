@@ -33,7 +33,7 @@
   (test-case "migrate is idempotent"
     (check-equal? (migrate! c test-sources) '())
     (check-equal? (query-list c "SELECT version FROM schema_migrations ORDER BY version")
-                  '("core/20261117000000_init.sql" "core/20261124000000_oauth.sql" "core/20261126000000_pdf_archive.sql")))
+                  '("core/20261117000000_init.sql" "core/20261124000000_oauth.sql" "core/20261126000000_pdf_archive.sql" "core/20261218000000_word_clouds.sql")))
 
   (test-case "session epoch: a cookie matches only its own epoch; suspending bumps it, activating does not"
     (define id (create-user! c "epoch@example.org" #t "E"))
@@ -478,6 +478,65 @@
     (check-equal? (add-presentation! c no-quota u "Big" 1 61) 'too-large)
     (check-true (exact-integer? (add-presentation! c no-quota u "A" 1 60)))
     (check-true (exact-integer? (add-presentation! c no-quota u "B" 1 60))))
+
+  (test-case "word clouds count distinct normalized responses and enforce submission mode"
+    (define-values (pid single session run) (setup-run! c '() (word-cloud #f)))
+    (define rid (poll-run-id run))
+    (define (submit participant word [id rid])
+      (submit-word! c id (session-code session) pid participant (make-cloud-word word)))
+    (define ids (submit U1 "  HELLO  "))
+    (check-equal? (length ids) 1)
+    (check-equal? (submit U1 "hello") ids)
+    (check-equal? (submit U1 "else") 'invalid)
+    (check-equal? (submit U2 "hello") ids)
+    (check-equal? (cast-vote! c rid (session-code session) pid U1 ids) 'invalid)
+    (check-equal? (append-run-option! c (session-id session) rid (option-draft "injected" #f)) 'not-allowed)
+    (define current (get-run c rid))
+    (check-equal? (poll-run-kind current) (word-cloud #f))
+    (check-equal? (map option-label (poll-run-options current)) '("hello"))
+    (check-equal? (ballots-tally (poll-run-votes current) (car ids)) 2)
+    (check-equal? (ballots-voters (poll-run-votes current)) 2)
+    (check-equal? (map exported-vote-kind (export-votes c (session-id session)))
+                  (list (word-cloud #f) (word-cloud #f)))
+    (close-run! c rid)
+    (check-equal? (submit U2 "late") 'poll-not-open)
+    (define multi (create-poll! c pid (poll-draft #f "Q" (word-cloud #t) '() #f #f)))
+    (define multi-id (poll-run-id (open-run! c (session-id session) (poll-id multi))))
+    (for ([n (in-range 30)])
+      (check-equal? (length (submit U1 (number->string n) multi-id)) (add1 n)))
+    (check-equal? (length (submit U1 "0" multi-id)) 30)
+    (check-equal? (submit U1 "31" multi-id) 'invalid)
+    (check-equal? (length (submit U2 "0" multi-id)) 1)
+    (check-equal? (query-value c "SELECT sum(changes) FROM votes WHERE poll_run_id=$1" multi-id) 0)
+    (check-equal? (map option-label (poll-run-options (get-run c multi-id)))
+                  (map number->string (range 30))))
+
+  (test-case "concurrent word submissions share option ids and enforce single-response limits"
+    (define-values (pid single session run) (setup-run! c '() (word-cloud #f)))
+    (define rid (poll-run-id run))
+    (define (parallel words participants)
+      (define channels
+        (for/list ([word words] [participant participants])
+          (define reply (make-channel))
+          (thread
+           (λ ()
+             (define result
+               (with-handlers ([exn:fail? values])
+                 (define cx (connect-direct (test-db-url)))
+                 (dynamic-wind void
+                   (λ () (submit-word! cx rid (session-code session) pid participant (make-cloud-word word)))
+                   (λ () (disconnect cx)))))
+             (channel-put reply result)))
+          reply))
+      (map (λ (ch) (sync/timeout 10 ch)) channels))
+    (define shared (parallel '("Word" "word") (list U1 U2)))
+    (check-true (andmap list? shared))
+    (check-equal? (car shared) (cadr shared))
+    (define third "33333333-3333-4333-8333-333333333333")
+    (define limited (parallel '("first" "second") (list third third)))
+    (check-equal? (count list? limited) 1)
+    (check-equal? (count (λ (x) (eq? x 'invalid)) limited) 1)
+    (check-equal? (length (poll-run-options (get-run c rid))) 2))
 
   (test-case "copy-presentation! copies the deck and its non-archived polls, within the copier's limits"
     (define owner (user! "src@example.org"))

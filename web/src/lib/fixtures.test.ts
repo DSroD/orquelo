@@ -81,6 +81,30 @@ describe("fixtures match types.ts", () => {
       expect(position.page).toBeLessThanOrEqual(position.total);
     }
   });
+  it("word clouds expose their configuration and reveal only counted responses", () => {
+    const poll: Poll = load("word-cloud-poll");
+    expect(poll.kind).toBe("word-cloud");
+    expect(typeof poll.multiple_responses).toBe("boolean");
+    expect(poll.options).toEqual([]);
+    expect(poll.allow_additional_answers).toBe(false);
+    const audience: AudienceSnapshot = load("word-cloud-audience");
+    expect(audience.poll?.kind).toBe("word-cloud");
+    expect(audience.poll?.multiple_responses).toBe(poll.multiple_responses);
+    expect(audience.poll?.options).toEqual([]);
+    expect(audience.my_vote?.every(isNum)).toBe(true);
+    const revealed: ScreenSnapshot = load("word-cloud-screen");
+    const hidden: ScreenSnapshot = load("word-cloud-screen-unrevealed");
+    for (const snapshot of [revealed, hidden]) {
+      const overlay = snapshot.stage.overlay;
+      expect(overlay?.type).toBe("poll");
+      if (overlay?.type !== "poll") throw new Error("Missing poll overlay");
+      expect(overlay.kind).toBe("word-cloud");
+      if (overlay.revealed) {
+        expect(overlay.options.length).toBeGreaterThan(0);
+        expect(overlay.options.every((word) => isNum(word.count))).toBe(true);
+      } else expect(overlay.options).toEqual([]);
+    }
+  });
   it("editor projection excludes moderator data", () => {
     const e: EditorSnapshot = load("editor");
     expect(e.session.screen_code).toBeNull();

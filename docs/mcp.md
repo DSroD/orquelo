@@ -92,7 +92,7 @@ Archived decks remain readable through `list_decks`, `get_deck`, `list_sessions`
 |---|---|---|---|
 | `list_decks` | decks | view | your decks (`archived` optional), with `qa_enabled` and your access |
 | `get_deck` | decks | view | page count, `qa_enabled`, `disabled: true` when the deck was switched off (only its owner can still read it; anyone else gets `deck_disabled`), and a flat list of polls, each with its `slide` (null: none); no sessions or codes |
-| `create_poll` | decks | edit | `deck_id`, `slide` (number or null), `question`, `kind` (`single`/`multi`), `options` (2 to 30, each `label` and optional `exclusive`), optional `show_results`, `allow_additional_answers` |
+| `create_poll` | decks | edit | `deck_id`, `slide` (number or null), `question`, `kind` (`single`/`multi`/`word-cloud`), `options` (2 to 30, each `label` and optional `exclusive`, or empty for a word cloud), optional `show_results`, `allow_additional_answers`, `multiple_responses` (word clouds only, default false) |
 | `replace_poll` | decks | edit | the same fields with `poll_id`; `poll_has_runs` once the poll was opened: duplicate it instead |
 | `delete_poll` | decks | edit | `poll_id`; `poll_has_runs` once opened |
 | `duplicate_poll` | decks | edit | `poll_id`; copies without runs |

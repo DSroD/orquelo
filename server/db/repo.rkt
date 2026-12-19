@@ -687,7 +687,7 @@
         (define existing (find-word-option c run-id label))
         (cond
           [(and existing (memv (option-id existing) previous)) (word-submission existing previous)]
-          [(>= (length previous) (if (word-cloud-multiple? kind) 30 1)) (reject! 'invalid)]
+          [(>= (length previous) (if (eq? (word-cloud-response-mode kind) 'multi) 30 1)) (reject! 'invalid)]
           [else
            (define accepted (or existing (insert-run-option! c run-id (next-word-position c run-id) label #f)))
            (define id (option-id accepted))
@@ -731,7 +731,7 @@
          (cond [(word-cloud? kind) 'not-allowed]
                [(>= (length options) 30) 'too-many]
                [(or (not (<= 1 (string-length (option-draft-label draft)) 200))
-                    (and (eq? kind 'single) (option-draft-exclusive? draft))) 'invalid]
+                    (and (equal? kind (choice-poll 'single)) (option-draft-exclusive? draft))) 'invalid]
                [else (insert-run-option! c run-id (length options)
                                         (option-draft-label draft) (option-draft-exclusive? draft))])]))))
 

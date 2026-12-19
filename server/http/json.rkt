@@ -148,7 +148,7 @@
 ;; includes the configuration of a word-cloud poll in its JSON representation
 (define (with-kind-config obj kind)
   (match kind
-    [(word-cloud multiple?) (hash-set obj 'multiple_responses multiple?)]
+    [(word-cloud mode) (hash-set obj 'multiple_responses (eq? mode 'multi))]
     [_ obj]))
 
 ;; Poll -> JSExpr
@@ -488,10 +488,10 @@
                   (fixture "me.json"))
     (check-equal? (me->jsexpr (user 3 "teacher@example.org" #t "Ada Teacher" "active") (limits 5242880 #f #f) 2097152)
                   (fixture "me-unlimited.json"))
-    (check-equal? (poll->jsexpr (poll 3 7 5 1 "Which are pure functions?" 'multi
+    (check-equal? (poll->jsexpr (poll 3 7 5 1 "Which are pure functions?" (choice-poll 'multi)
                                       (list (option 101 0 "square" #f) (option 102 1 "random" #f) (option 103 2 "string-append" #f)) #f #f #f #f))
                   (fixture "poll.json"))
-    (check-equal? (poll->jsexpr (poll 4 7 5 2 "What comes to mind?" (word-cloud #t) '() #f #t #f #f))
+    (check-equal? (poll->jsexpr (poll 4 7 5 2 "What comes to mind?" (word-cloud 'multi) '() #f #t #f #f))
                   (fixture "word-cloud-poll.json"))
     (check-equal? (session-view->jsexpr
                    (session-view (session 4 7 "abcde23456" "vwxyz76543" "Class A" 1 "2026-11-15T10:00:00.000Z" #f)
@@ -503,16 +503,16 @@
                     (session 4 7 "abcde23456" "vwxyz76543" "Class A" 1 "2026-11-15T10:00:00.000Z" "2026-11-15T11:30:00.000Z")
                     (presentation 7 "Intro to HtDP" 42 "2026-11-15T09:00:00.000Z" #f)
                     (results-totals 28 31 12.5 5 4)
-                    (list (run-result 12 3 5 "Which are pure functions?" 'multi "2026-11-15T10:20:00.000Z" "2026-11-15T10:25:00.000Z"
+                    (list (run-result 12 3 5 "Which are pure functions?" (choice-poll 'multi) "2026-11-15T10:20:00.000Z" "2026-11-15T10:25:00.000Z"
                                       27 30 14.5 3
                                       (list (option-count 101 0 "square" 21) (option-count 102 1 "random" 3)
                                             (option-count 103 2 "string-append" 18)))
-                          (run-result 13 4 8 "Is (random 10) pure?" 'single "2026-11-15T10:40:00.000Z" "2026-11-15T10:43:00.000Z"
+                          (run-result 13 4 8 "Is (random 10) pure?" (choice-poll 'single) "2026-11-15T10:40:00.000Z" "2026-11-15T10:43:00.000Z"
                                       24 30 9.5 1
                                       (list (option-count 104 0 "yes" 3) (option-count 105 1 "no" 21))))))
                   (fixture "results.json"))
     (check-equal? (run-result->jsexpr
-                   (run-result 14 4 5 "What comes to mind?" (word-cloud #t)
+                   (run-result 14 4 5 "What comes to mind?" (word-cloud 'multi)
                                "2026-11-15T10:20:00.000Z" "2026-11-15T10:25:00.000Z"
                                2 4 12 0 (list (option-count 106 0 "recursion" 2) (option-count 107 1 "lists" 1))))
                   (fixture "word-cloud-result.json"))

@@ -54,7 +54,7 @@
 (module+ test
   (require rackunit)
   (define (a-run #:voters [voters 27] #:peak [peak 30] #:options [options '()])
-    (run-result 12 3 5 "Q?" 'multi "t0" "t1" voters peak 14.5 3 options))
+    (run-result 12 3 5 "Q?" (choice-poll 'multi) "t0" "t1" voters peak 14.5 3 options))
   (define opts (list (option-count 101 0 "sq" 21) (option-count 102 1 "rnd" 0)))
   (define sess (session 4 7 "abcde23456" "vwxyz76543" "Class A" 1 "t" #f))
   (define pres (presentation 7 "Deck" 3 "t" #f))

@@ -113,7 +113,7 @@
   (test-case "a poll body becomes a trusted draft"
     (define draft (jsexpr->poll-draft ok))
     (check-equal? (poll-draft-slide draft) 2)
-    (check-equal? (poll-draft-kind draft) 'single)
+    (check-equal? (poll-draft-kind draft) (choice-poll 'single))
     (check-false (poll-draft-slide (jsexpr->poll-draft (hash-remove ok 'slide))))
     (check-equal? (map option-draft-label (poll-draft-options draft)) '("a" "b"))
     (check-true (poll-draft-show-results? draft)))

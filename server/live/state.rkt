@@ -536,7 +536,7 @@
   (define pres (presentation 7 "Intro to HtDP" 42 "2026-11-15T09:00:00.000Z" #f))
   (define opts (list (option 101 0 "square" #f) (option 102 1 "random" #f) (option 103 2 "string-append" #f)))
   (define (run #:id [id 12] #:votes [votes '()] #:closed [closed #f])
-    (poll-run id 3 "Which are pure functions?" 'multi "2026-11-15T10:20:00.000Z" closed opts (votes->ballots votes) #f))
+    (poll-run id 3 "Which are pure functions?" (choice-poll 'multi) "2026-11-15T10:20:00.000Z" closed opts (votes->ballots votes) #f))
   (define idle (initial-state sess pres '() #f aud-url scr-url))
   (define (st-with-run . evs) (for/fold ([s idle]) ([e (cons (run-opened (run) #f) evs)]) (step s e)))
   (define (cast-vote s p ids [id 12]) (step s (vote-cast id p ids)))
@@ -574,7 +574,7 @@
 
   (test-case "word-cloud projections keep other participants' words private until reveal"
     (define cloud-run
-      (poll-run 13 4 "What comes to mind?" (word-cloud #t) "2026-11-15T10:20:00.000Z" #f
+      (poll-run 13 4 "What comes to mind?" (word-cloud 'multi) "2026-11-15T10:20:00.000Z" #f
                 (list (option 104 0 "recursion" #f) (option 105 1 "lists" #f))
                 (votes->ballots (list (vote "p0" '(104)) (vote "p1" '(104 105)))) #f))
     (define hidden (initial-state sess pres (list cloud-run) #f aud-url scr-url))
@@ -587,7 +587,7 @@
     (check-equal? (counts-of (open-js-overlay hidden)) '(2 1)))
 
   (define empty-cloud
-    (poll-run 13 4 "What comes to mind?" (word-cloud #t) "2026-11-15T10:20:00.000Z" #f '() empty-ballots #f))
+    (poll-run 13 4 "What comes to mind?" (word-cloud 'multi) "2026-11-15T10:20:00.000Z" #f '() empty-ballots #f))
   (define early-word (option 105 0 "recursion" #f))
   (define late-word (option 104 1 "lists" #f))
   (define (cloud-state) (step idle (run-opened empty-cloud #t)))

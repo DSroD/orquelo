@@ -6,7 +6,8 @@
          max-question-length max-label-length min-options max-options
          (contract-out
           [parse-kind (->* (any/c) (any/c) kind/c)]
-          [struct word-cloud ([multiple? boolean?])]
+          [struct choice-poll ([response-mode response-mode/c])]
+          [struct word-cloud ([response-mode response-mode/c])]
           [struct cloud-word ([value string?])]
           [make-cloud-word (-> any/c cloud-word?)]
           [kind->string (-> kind/c string?)]
@@ -71,18 +72,24 @@
 
 ;; An Id is a Natural: a database key (bigint).
 (define id/c exact-nonnegative-integer?)
-;; Any Symbol -> Boolean
-;; validates a word cloud's submission mode
-(define (parse-word-cloud multiple? _)
-  (unless (boolean? multiple?)
-    (domain-error! 'multiple_responses "multiple_responses must be a boolean"))
-  multiple?)
+;; A ResponseMode is one of 'single or 'multi.
+(define response-mode/c (or/c 'single 'multi))
 
-;; A WordCloud is a (word-cloud Boolean): whether participants may submit several words.
-(struct word-cloud (multiple?) #:transparent #:guard parse-word-cloud)
+;; Any Symbol -> ResponseMode
+;; establishes a poll's submission mode
+(define (parse-response-mode mode _)
+  (unless (memq mode '(single multi))
+    (domain-error! 'kind "response mode must be single or multi"))
+  mode)
 
-;; A Kind is one of 'single, 'multi, or WordCloud.
-(define kind/c (or/c 'single 'multi word-cloud?))
+;; A ChoicePoll is a (choice-poll ResponseMode): a poll with predefined answers.
+(struct choice-poll (response-mode) #:transparent #:guard parse-response-mode)
+
+;; A WordCloud is a (word-cloud ResponseMode): a poll with text responses.
+(struct word-cloud (response-mode) #:transparent #:guard parse-response-mode)
+
+;; A Kind is one of ChoicePoll or WordCloud.
+(define kind/c (or/c choice-poll? word-cloud?))
 
 ;; Any [Any] -> Kind
 ;; decodes the external name of a poll kind and its word-cloud configuration
@@ -90,15 +97,21 @@
   (when (and (member raw '("single" "multi")) multiple?)
     (domain-error! 'multiple_responses "multiple_responses requires a word cloud"))
   (match raw
-    ["single" 'single]
-    ["multi" 'multi]
-    ["word-cloud" (word-cloud multiple?)]
+    ["single" (choice-poll 'single)]
+    ["multi" (choice-poll 'multi)]
+    ["word-cloud"
+     (word-cloud (match multiple?
+                   [#f 'single]
+                   [#t 'multi]
+                   [_ (domain-error! 'multiple_responses "multiple_responses must be a boolean")]))]
     [_ (domain-error! 'kind "kind must be single, multi or word-cloud")]))
 
 ;; Kind -> String
 ;; encodes the public name of a poll kind
 (define (kind->string kind)
-  (if (word-cloud? kind) "word-cloud" (symbol->string kind)))
+  (match kind
+    [(choice-poll mode) (symbol->string mode)]
+    [(word-cloud _) "word-cloud"]))
 
 ;; Any Symbol -> String
 ;; a word or short phrase, normalized so differently capitalized submissions count together
@@ -202,7 +215,7 @@
     (domain-error! 'slide "slide must be null or a positive integer"))
   (unless (and (string? question) (<= 1 (string-length question) max-question-length))
     (domain-error! 'question (format "question must be a string of 1 to ~a characters" max-question-length)))
-  (unless (or (memq kind '(single multi)) (word-cloud? kind))
+  (unless (or (choice-poll? kind) (word-cloud? kind))
     (domain-error! 'kind "kind must be single, multi or word-cloud"))
   (cond [(word-cloud? kind)
          (unless (null? options) (domain-error! 'options "word clouds cannot have preset options"))
@@ -210,7 +223,7 @@
         [else
          (unless (and (list? options) (<= min-options (length options) max-options) (andmap option-draft? options))
            (domain-error! 'options (format "options must have ~a to ~a items" min-options max-options)))])
-  (when (and (eq? kind 'single) (ormap option-draft-exclusive? options))
+  (when (and (equal? kind (choice-poll 'single)) (ormap option-draft-exclusive? options))
     (domain-error! 'options "exclusive options require multiple choice"))
   (unless (boolean? show-results?) (domain-error! 'show_results "show_results must be a boolean"))
   (unless (boolean? allow-additional?) (domain-error! 'allow_additional_answers "allow_additional_answers must be a boolean"))
@@ -263,7 +276,7 @@
 ;; (or Kind #f) [Listof Id] -> (or 'single-choice #f)
 ;; identifies a single-choice ballot with multiple selections
 (define (choice-count-refusal kind ids)
-  (and (eq? kind 'single) (pair? ids) (pair? (cdr ids)) 'single-choice))
+  (and (equal? kind (choice-poll 'single)) (pair? ids) (pair? (cdr ids)) 'single-choice))
 
 ;; Kind [Listof Option] [Listof Id] -> (or 'single-choice 'invalid #f)
 ;; checks a ballot against the options offered by its run
@@ -375,17 +388,20 @@
 (module+ test
   (require rackunit)
   (test-case "poll kinds round trip at the boundary"
-    (for ([kind '(single multi)])
+    (for ([kind (list (choice-poll 'single) (choice-poll 'multi))])
       (check-equal? (parse-kind (kind->string kind)) kind))
     (check-exn exn:domain? (λ () (parse-kind "unknown")))
     (check-exn exn:domain? (λ () (parse-kind 'single))))
   (test-case "word clouds establish their own configuration and response invariants"
-    (check-equal? (parse-kind "word-cloud") (word-cloud #f))
-    (check-equal? (parse-kind "word-cloud" #t) (word-cloud #t))
-    (check-equal? (kind->string (word-cloud #t)) "word-cloud")
+    (check-equal? (parse-kind "word-cloud") (word-cloud 'single))
+    (check-equal? (parse-kind "word-cloud" #t) (word-cloud 'multi))
+    (check-equal? (kind->string (word-cloud 'multi)) "word-cloud")
     (check-exn exn:domain? (λ () (parse-kind "multi" #t)))
-    (check-exn exn:domain? (λ () (word-cloud "yes")))
-    (define draft (make-poll-draft #f "Q" (word-cloud #f) '() #f #f))
+    (check-exn exn:domain? (λ () (parse-kind "word-cloud" "yes")))
+    (for ([invalid (list #f #t "single" 'unknown)])
+      (check-exn exn:domain? (λ () (word-cloud invalid)))
+      (check-exn exn:domain? (λ () (choice-poll invalid))))
+    (define draft (make-poll-draft #f "Q" (word-cloud 'single) '() #f #f))
     (check-exn exn:domain? (λ () (struct-copy poll-draft draft [allow-additional? #t])))
     (check-exn exn:domain? (λ () (struct-copy poll-draft draft [options (list (option-draft "x" #f))])))
     (check-equal? (cloud-word-value (make-cloud-word "  Straße  ")) "strasse")
@@ -393,7 +409,7 @@
       (check-exn exn:domain? (λ () (make-cloud-word invalid)))))
   (test-case "poll drafts establish content invariants for every caller"
     (define options (list (option-draft " A " #f) (option-draft "B" #f)))
-    (define draft (poll-draft #f "Q" 'single options #f #f))
+    (define draft (poll-draft #f "Q" (choice-poll 'single) options #f #f))
     (check-equal? (option-draft-label (car (poll-draft-options draft))) "A")
     (check-exn exn:domain? (λ () (option-draft " \t " #f)))
     (check-exn exn:domain? (λ () (option-draft (make-string 201 #\a) #f)))
@@ -403,11 +419,11 @@
     (check-exn exn:domain? (λ () (struct-copy poll-draft draft [slide 0])))
     (define exclusive (cons (option-draft "Neither" #t) options))
     (check-exn exn:domain? (λ () (struct-copy poll-draft draft [options exclusive])))
-    (check-true (poll-draft? (struct-copy poll-draft draft [kind 'multi] [options exclusive]))))
+    (check-true (poll-draft? (struct-copy poll-draft draft [kind (choice-poll 'multi)] [options exclusive]))))
 
   (test-case "untrusted poll fields produce domain failures and text cannot change after parsing"
     (check-exn exn:domain? (λ () (make-option-draft #f #f)))
-    (check-exn exn:domain? (λ () (make-poll-draft #f #f 'single '() #f #f)))
+    (check-exn exn:domain? (λ () (make-poll-draft #f #f (choice-poll 'single) '() #f #f)))
     (check-exn exn:domain? (λ () (make-poll-draft #f "Q" 'unknown '() #f #f)))
     (define raw (string-copy "Answer"))
     (define answer (option-draft raw #f))
@@ -419,15 +435,15 @@
     (define draft (make-poll-draft #f question (parse-kind kind) (list answer answer) #f #f))
     (string-fill! kind #\space)
     (string-fill! question #\space)
-    (check-equal? (poll-draft-kind draft) 'single)
+    (check-equal? (poll-draft-kind draft) (choice-poll 'single))
     (check-equal? (poll-draft-question draft) "Q"))
 
   (test-case "ballot refusal distinguishes choice count from invalid options"
     (define options (list (option 1 0 "Yes" #f) (option 2 1 "Neither" #t)))
-    (check-equal? (ballot-refusal 'single options '(1 2)) 'single-choice)
+    (check-equal? (ballot-refusal (choice-poll 'single) options '(1 2)) 'single-choice)
     (for ([ids '(() (1 1) (3) (1 2))])
-      (check-equal? (ballot-refusal 'multi options ids) 'invalid))
-    (check-false (ballot-refusal 'multi options '(2))))
+      (check-equal? (ballot-refusal (choice-poll 'multi) options ids) 'invalid))
+    (check-false (ballot-refusal (choice-poll 'multi) options '(2))))
 
   (define b1 (ballots-cast (ballots-cast empty-ballots "a" '(1)) "b" '(1)))
 

@@ -92,7 +92,7 @@
        (delete-directory/files core) (delete-directory/files extra))))
 
   (test-case "RESTRICT deletes raise 23503"
-    (define-values (pid poll s run) (setup-run! c '("a" "b") 'single))
+    (define-values (pid poll s run) (setup-run! c '("a" "b") (choice-poll 'single)))
     (check-equal? (sqlstate-of (λ () (query-exec c "DELETE FROM presentations WHERE id=$1" pid))) "23503")
     (check-equal? (sqlstate-of (λ () (query-exec c "DELETE FROM polls WHERE id=$1" (poll-id poll)))) "23503"))
 
@@ -116,7 +116,7 @@
     (check-false (delete-presentation! c 999999)))
 
   (test-case "deleting a presentation waits for its sessions to end, then takes everything with it"
-    (define-values (pid poll s run) (setup-run! c '("a" "b") 'single))
+    (define-values (pid poll s run) (setup-run! c '("a" "b") (choice-poll 'single)))
     (put-share! c pid (share "x@example.org" #t #t #t #t))
     (check-equal? (cast-vote! c (poll-run-id run) (session-code s) pid U1 (list (option-id (car (poll-run-options run))))) 'ok)
     (check-equal? (delete-presentation! c pid) 'session-live)
@@ -149,44 +149,44 @@
 
   (test-case "poll CRUD, positions, ordering"
     (define pid (new-deck! c (new-owner! c) "P" 10))
-    (define a (create-poll! c pid (simple-draft 2 "A" 'single '("x" "y") #f)))
-    (define b (create-poll! c pid (simple-draft 2 "B" 'multi '("x" "y" "z") #f)))
-    (define n (create-poll! c pid (simple-draft #f "N" 'single '("x" "y") #f)))
-    (define first (create-poll! c pid (simple-draft 1 "F" 'single '("x" "y") #f)))
+    (define a (create-poll! c pid (simple-draft 2 "A" (choice-poll 'single) '("x" "y") #f)))
+    (define b (create-poll! c pid (simple-draft 2 "B" (choice-poll 'multi) '("x" "y" "z") #f)))
+    (define n (create-poll! c pid (simple-draft #f "N" (choice-poll 'single) '("x" "y") #f)))
+    (define first (create-poll! c pid (simple-draft 1 "F" (choice-poll 'single) '("x" "y") #f)))
     (check-equal? (map poll-position (list a b)) '(1 2))
-    (check-equal? (map poll-kind (list a b)) '(single multi))
+    (check-equal? (map poll-kind (list a b)) (list (choice-poll 'single) (choice-poll 'multi)))
     (check-equal? (map poll-question (list-polls c pid)) '("F" "A" "B" "N"))
     (check-equal? (map option-idx (poll-options b)) '(0 1 2))
     (check-false (poll-slide n))
-    (define u (update-poll! c (poll-id a) (simple-draft 2 "A2" 'multi '("q" "r" "s") #f)))
+    (define u (update-poll! c (poll-id a) (simple-draft 2 "A2" (choice-poll 'multi) '("q" "r" "s") #f)))
     (check-equal? (poll-question u) "A2")
-    (check-equal? (poll-kind u) 'multi)
+    (check-equal? (poll-kind u) (choice-poll 'multi))
     (check-equal? (map option-label (poll-options u)) '("q" "r" "s"))
     (check-equal? (poll-position u) 1)
     (define d (duplicate-poll! c (poll-id b)))
     (check-equal? (poll-position d) 3)
     (check-equal? (poll-question d) "B")
-    (check-equal? (poll-kind d) 'multi)
+    (check-equal? (poll-kind d) (choice-poll 'multi))
     (check-not-equal? (poll-id d) (poll-id b))
     (check-equal? (delete-poll! c (poll-id d)) 'ok)
     (check-false (delete-poll! c (poll-id d)))
     (check-false (get-poll c (poll-id d))))
 
   (test-case "poll_has_runs guards update and delete"
-    (define-values (pid poll s run) (setup-run! c '("a" "b") 'single))
+    (define-values (pid poll s run) (setup-run! c '("a" "b") (choice-poll 'single)))
     (check-true (poll-has-runs? (get-poll c (poll-id poll))))
-    (check-equal? (update-poll! c (poll-id poll) (simple-draft 3 "Z" 'single '("a" "b") #f)) 'has-runs)
+    (check-equal? (update-poll! c (poll-id poll) (simple-draft 3 "Z" (choice-poll 'single) '("a" "b") #f)) 'has-runs)
     (check-equal? (delete-poll! c (poll-id poll)) 'has-runs)
     (check-equal? (poll-question (get-poll c (poll-id poll))) "Q?"))
 
   (test-case "poll archive: needs runs, idempotent, unarchive, duplicate is active"
     (define pid0 (new-deck! c (new-owner! c) "AR" 5))
-    (define fresh (create-poll! c pid0 (simple-draft 1 "F" 'single '("x" "y") #f)))
+    (define fresh (create-poll! c pid0 (simple-draft 1 "F" (choice-poll 'single) '("x" "y") #f)))
     (check-equal? (set-poll-archived! c (poll-id fresh) #t) 'has-no-runs)
     (check-false (poll-archived-at (get-poll c (poll-id fresh))))
     (check-false (set-poll-archived! c 999999 #t))
     (check-false (set-poll-archived! c 999999 #f))
-    (define-values (pid poll s run) (setup-run! c '("a" "b") 'single))
+    (define-values (pid poll s run) (setup-run! c '("a" "b") (choice-poll 'single)))
     (check-false (poll-archived-at poll))
     (define archived (set-poll-archived! c (poll-id poll) #t))
     (check-true (string? (poll-archived-at archived)))
@@ -199,25 +199,25 @@
 
   (test-case "show_results: default false, stored on create, updated, copied, editable after runs"
     (define pid (new-deck! c (new-owner! c) "SR" 5))
-    (define a (create-poll! c pid (simple-draft 1 "A" 'single '("x" "y") #f)))
-    (define b (create-poll! c pid (simple-draft 1 "B" 'single '("x" "y") #t)))
+    (define a (create-poll! c pid (simple-draft 1 "A" (choice-poll 'single) '("x" "y") #f)))
+    (define b (create-poll! c pid (simple-draft 1 "B" (choice-poll 'single) '("x" "y") #t)))
     (check-false (poll-show-results? a))
     (check-true (poll-show-results? b))
     (check-true (poll-show-results? (duplicate-poll! c (poll-id b))))
-    (check-true (poll-show-results? (update-poll! c (poll-id a) (simple-draft 1 "A" 'single '("x" "y") #t))))
-    (define-values (pid2 poll s run) (setup-run! c '("a" "b") 'single))
+    (check-true (poll-show-results? (update-poll! c (poll-id a) (simple-draft 1 "A" (choice-poll 'single) '("x" "y") #t))))
+    (define-values (pid2 poll s run) (setup-run! c '("a" "b") (choice-poll 'single)))
     (check-true (poll-show-results? (set-show-results! c (poll-id poll) #t)))
     (check-false (poll-show-results? (get-poll c (poll-id (set-show-results! c (poll-id poll) #f)))))
     (check-false (set-show-results! c 999999 #t)))
 
   (test-case "run-results-shown? follows revealed_at"
-    (define-values (pid poll s run) (setup-run! c '("a" "b") 'single))
+    (define-values (pid poll s run) (setup-run! c '("a" "b") (choice-poll 'single)))
     (check-false (run-results-shown? c (poll-run-id run)))
     (reveal-run! c (poll-run-id run))
     (check-true (run-results-shown? c (poll-run-id run))))
 
   (test-case "one open run per session; opening closes the previous"
-    (define-values (pid poll s run) (setup-run! c '("a" "b") 'single))
+    (define-values (pid poll s run) (setup-run! c '("a" "b") (choice-poll 'single)))
     (define run2 (open-run! c (session-id s) (poll-id poll)))
         (check-true (string? (poll-run-closed-at (get-run c (poll-run-id run)))))
     (check-equal? (poll-run-id (current-run c (session-id s))) (poll-run-id run2))
@@ -226,11 +226,11 @@
     (check-false (close-run! c (poll-run-id run2))))
 
   (test-case "vote upsert replaces options"
-    (define-values (pid poll s run) (setup-run! c '("a" "b" "c") 'multi))
+    (define-values (pid poll s run) (setup-run! c '("a" "b" "c") (choice-poll 'multi)))
     (define ids (map option-id (poll-run-options run)))
     (define rid (poll-run-id run))
-    (check-equal? (poll-run-kind run) 'multi)
-    (check-equal? (run-poll-kind c rid) 'multi)
+    (check-equal? (poll-run-kind run) (choice-poll 'multi))
+    (check-equal? (run-poll-kind c rid) (choice-poll 'multi))
     (check-equal? (cast-vote! c rid (session-code s) pid U1 (list (car ids) (cadr ids))) 'ok)
     (check-equal? (cast-vote! c rid (session-code s) pid U1 (list (caddr ids))) 'ok)
     (check-equal? (cast-vote! c rid (session-code s) pid U2 (list (car ids))) 'ok)
@@ -239,7 +239,7 @@
     (check-equal? (query-value c "SELECT count(*) FROM votes WHERE poll_run_id=$1" rid) 2))
 
   (test-case "vote on closed run / wrong session / ended session is poll-not-open"
-    (define-values (pid poll s run) (setup-run! c '("a" "b") 'single))
+    (define-values (pid poll s run) (setup-run! c '("a" "b") (choice-poll 'single)))
     (define ids (map option-id (poll-run-options run)))
     (define rid (poll-run-id run))
     (check-equal? (cast-vote! c rid "zzzzzzzzzz" pid U1 (list (car ids))) 'poll-not-open)
@@ -249,8 +249,8 @@
     (check-equal? (cast-vote! c 999999 (session-code s) pid U1 (list (car ids))) 'poll-not-open))
 
   (test-case "option from another poll is invalid and rolls back"
-    (define-values (pid poll s run) (setup-run! c '("a" "b") 'multi))
-    (define other (create-poll! c pid (simple-draft 4 "Other" 'single '("x" "y") #f)))
+    (define-values (pid poll s run) (setup-run! c '("a" "b") (choice-poll 'multi)))
+    (define other (create-poll! c pid (simple-draft 4 "Other" (choice-poll 'single) '("x" "y") #f)))
     (define ids (map option-id (poll-run-options run)))
     (define rid (poll-run-id run))
     (check-equal? (cast-vote! c rid (session-code s) pid U1 (list (car ids))) 'ok)
@@ -258,26 +258,26 @@
     (check-equal? (run-votes c rid) (list (vote U1 (list (car ids))))))
 
   (test-case "end-session closes the open run and blocks votes"
-    (define-values (pid poll s run) (setup-run! c '("a" "b") 'single))
+    (define-values (pid poll s run) (setup-run! c '("a" "b") (choice-poll 'single)))
     (check-true (string? (end-session! c (session-id s))))
     (check-true (string? (poll-run-closed-at (get-run c (poll-run-id run)))))
     (check-true (string? (session-ended-at (get-session c (session-code s))))))
 
   (test-case "screen code finds its session, the audience code does not"
-    (define-values (pid poll s run) (setup-run! c '("a" "b") 'single))
+    (define-values (pid poll s run) (setup-run! c '("a" "b") (choice-poll 'single)))
     (check-not-equal? (session-code s) (session-screen-code s))
     (check-equal? (get-session-by-screen-code c (session-screen-code s)) s)
     (check-false (get-session-by-screen-code c (session-code s)))
     (check-false (get-session c (session-screen-code s))))
 
   (test-case "csv export"
-    (define-values (pid poll s run) (setup-run! c '("a,1" "b") 'multi #:slide #f))
+    (define-values (pid poll s run) (setup-run! c '("a,1" "b") (choice-poll 'multi) #:slide #f))
     (define ids (map option-id (poll-run-options run)))
     (cast-vote! c (poll-run-id run) (session-code s) pid U1 ids)
     (define rows (export-votes c (session-id s)))
     (check-equal? (length rows) 2)
     (check-false (exported-vote-slide (car rows)))
-    (check-equal? (exported-vote-kind (car rows)) 'multi)
+    (check-equal? (exported-vote-kind (car rows)) (choice-poll 'multi))
     (check-equal? (exported-vote-option-label (car rows)) "a,1")
     (define csv (votes->csv rows))
     (check-regexp-match #rx"\"a,1\"" csv)
@@ -287,7 +287,7 @@
     (query-row c "SELECT changes, first_voted_at FROM votes WHERE poll_run_id=$1 AND participant_id=$2::uuid" run-id participant))
 
   (test-case "changes count only revotes of a different option set; first_voted_at never moves"
-    (define-values (pid poll s run) (setup-run! c '("a" "b" "c") 'multi))
+    (define-values (pid poll s run) (setup-run! c '("a" "b" "c") (choice-poll 'multi)))
     (define-values (a b _c) (apply values (map option-id (poll-run-options run))))
     (define rid (poll-run-id run))
     (define (vote! . ids) (cast-vote! c rid (session-code s) pid U1 ids))
@@ -309,7 +309,7 @@
     (check-equal? (vector-ref (vote-row rid U1) 0) 2))
 
   (test-case "record-peaks! only raises the stored peaks"
-    (define-values (pid poll s run) (setup-run! c '("a" "b") 'single))
+    (define-values (pid poll s run) (setup-run! c '("a" "b") (choice-poll 'single)))
     (define rid (poll-run-id run))
     (define (stored) (list (query-value c "SELECT peak_audience FROM lecture_sessions WHERE id=$1" (session-id s))
                            (query-value c "SELECT peak_audience FROM poll_runs WHERE id=$1" rid)))
@@ -322,7 +322,7 @@
     (check-equal? (stored) '(9 8)))
 
   (test-case "results: zero-count options, voters, changes, medians and peaks"
-    (define-values (pid poll s run) (setup-run! c '("a" "b" "c") 'single))
+    (define-values (pid poll s run) (setup-run! c '("a" "b" "c") (choice-poll 'single)))
     (define-values (a b _c) (apply values (map option-id (poll-run-options run))))
     (define rid (poll-run-id run))
     (define sid (session-id s))
@@ -332,7 +332,7 @@
     (cast-vote! c rid (session-code s) pid U2 (list b))
     (query-exec c "UPDATE votes SET first_voted_at = (SELECT opened_at FROM poll_runs WHERE id=$1) + CASE participant_id WHEN $2::uuid THEN interval '10 seconds' ELSE interval '15 seconds' END WHERE poll_run_id=$1" rid U1)
     (record-peaks! c (session-code s) 6 rid 4)
-    (define second (create-poll! c pid (simple-draft 4 "Q2" 'single '("x" "y") #f)))
+    (define second (create-poll! c pid (simple-draft 4 "Q2" (choice-poll 'single) '("x" "y") #f)))
     (open-run! c sid (poll-id second))
     (define runs (run-results c sid))
     (check-equal? (map run-result-run-id runs) (list rid (add1 rid)))
@@ -348,7 +348,7 @@
     (check-equal? (results-totals-row c sid) (results-totals 2 6 12.5 1 1)))
 
   (test-case "results: votes from before engagement tracking report unknown, not zero"
-    (define-values (pid poll s run) (setup-run! c '("a" "b") 'single))
+    (define-values (pid poll s run) (setup-run! c '("a" "b") (choice-poll 'single)))
     (cast-vote! c (poll-run-id run) (session-code s) pid U1 (list (car (map option-id (poll-run-options run)))))
     (query-exec c "UPDATE votes SET first_voted_at = NULL, changes = NULL WHERE poll_run_id=$1" (poll-run-id run))
     (check-equal? (results-totals-row c (session-id s)) (results-totals 1 #f #f #f #f))
@@ -363,7 +363,7 @@
   (test-case "run-local answers preserve votes, past results, definitions and other sessions"
     (define pid (new-deck! c (new-owner! c) "Dynamic" 3))
     (define pl (create-poll! c pid
-                 (poll-draft #f "Choose" 'multi
+                 (poll-draft #f "Choose" (choice-poll 'multi)
                    (list (option-draft "a" #f) (option-draft "unsure" #t)) #f #t)))
     (define s (insert-session! c pid "A" (random-code) (random-code)))
     (define s2 (insert-session! c pid "B" (random-code) (random-code)))
@@ -393,10 +393,10 @@
     (check-equal? (cast-vote! c (poll-run-id next) (session-code s) pid U1 (list a)) 'invalid))
 
   (test-case "option additions enforce opt-in, type, session and capacity"
-    (define-values (pid fixed s run) (setup-run! c '("a" "b") 'single))
+    (define-values (pid fixed s run) (setup-run! c '("a" "b") (choice-poll 'single)))
     (check-equal? (append-run-option! c (session-id s) (poll-run-id run) (option-draft "c" #f)) 'not-allowed)
     (define pl (create-poll! c pid
-                 (poll-draft #f "Choose" 'single
+                 (poll-draft #f "Choose" (choice-poll 'single)
                    (for/list ([i (in-range 29)]) (option-draft (format "~a" i) #f)) #f #t)))
     (define dynamic (open-run! c (session-id s) (poll-id pl)))
     (define rid (poll-run-id dynamic))
@@ -480,7 +480,7 @@
     (check-true (exact-integer? (add-presentation! c no-quota u "B" 1 60))))
 
   (test-case "word clouds count distinct normalized responses and enforce submission mode"
-    (define-values (pid single session run) (setup-run! c '() (word-cloud #f)))
+    (define-values (pid single session run) (setup-run! c '() (word-cloud 'single)))
     (define rid (poll-run-id run))
     (define (submit participant word [id rid])
       (submit-word! c id (session-code session) pid participant (make-cloud-word word)))
@@ -493,16 +493,16 @@
     (check-equal? (cast-vote! c rid (session-code session) pid U1 ids) 'invalid)
     (check-equal? (append-run-option! c (session-id session) rid (option-draft "injected" #f)) 'not-allowed)
     (define current (get-run c rid))
-    (check-equal? (poll-run-kind current) (word-cloud #f))
+    (check-equal? (poll-run-kind current) (word-cloud 'single))
     (check-equal? (map option-label (poll-run-options current)) '("hello"))
     (check-equal? (word-submission-option accepted) (car (poll-run-options current)))
     (check-equal? (ballots-tally (poll-run-votes current) (car ids)) 2)
     (check-equal? (ballots-voters (poll-run-votes current)) 2)
     (check-equal? (map exported-vote-kind (export-votes c (session-id session)))
-                  (list (word-cloud #f) (word-cloud #f)))
+                  (list (word-cloud 'single) (word-cloud 'single)))
     (close-run! c rid)
     (check-equal? (submit U2 "late") 'poll-not-open)
-    (define multi (create-poll! c pid (poll-draft #f "Q" (word-cloud #t) '() #f #f)))
+    (define multi (create-poll! c pid (poll-draft #f "Q" (word-cloud 'multi) '() #f #f)))
     (define multi-id (poll-run-id (open-run! c (session-id session) (poll-id multi))))
     (for ([n (in-range 30)])
       (define submitted (submit U1 (number->string n) multi-id))
@@ -520,7 +520,7 @@
                   (map number->string (range 30))))
 
   (test-case "concurrent word submissions share option ids and enforce single-response limits"
-    (define-values (pid single session run) (setup-run! c '() (word-cloud #f)))
+    (define-values (pid single session run) (setup-run! c '() (word-cloud 'single)))
     (define rid (poll-run-id run))
     (define (parallel words participants)
       (define channels
@@ -550,8 +550,8 @@
     (define owner (user! "src@example.org"))
     (define pid (new-deck! c owner "Src" 4 50))
     (set-pdf-key! c pid "1-aaaaaaaaaa.pdf")
-    (define keep (create-poll! c pid (simple-draft 2 "Keep?" 'single '("a" "b") #f)))
-    (define old (create-poll! c pid (simple-draft 1 "Old?" 'single '("a" "b") #f)))
+    (define keep (create-poll! c pid (simple-draft 2 "Keep?" (choice-poll 'single) '("a" "b") #f)))
+    (define old (create-poll! c pid (simple-draft 1 "Old?" (choice-poll 'single) '("a" "b") #f)))
     (define s (insert-session! c pid "" (random-code) (random-code)))
     (open-run! c (session-id s) (poll-id old))
     (set-poll-archived! c (poll-id old) #t)

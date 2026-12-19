@@ -52,7 +52,8 @@
           [run-votes (-> connection? id/c (listof vote?))]
           [append-run-option! (-> connection? id/c id/c option-draft? (or/c option? 'poll-not-open 'not-allowed 'too-many 'invalid))]
           [cast-vote! (-> connection? id/c string? id/c string? (listof id/c) (or/c 'ok 'poll-not-open 'invalid))]
-          [submit-word! (-> connection? id/c string? id/c string? cloud-word? (or/c (listof id/c) 'poll-not-open 'invalid))]
+          [struct word-submission ([option option?] [option-ids (listof id/c)])]
+          [submit-word! (-> connection? id/c string? id/c string? cloud-word? (or/c word-submission? 'poll-not-open 'invalid))]
           [run-poll-kind (-> connection? id/c (or/c kind/c #f))]
           [participant-option-ids (-> connection? id/c string? (listof id/c))]
           [record-peaks! (-> connection? string? natural-number/c (or/c id/c #f) natural-number/c void?)]
@@ -658,17 +659,21 @@
   "SELECT p.kind FROM poll_runs r JOIN polls p ON p.id=r.poll_id JOIN lecture_sessions s ON s.id=r.session_id
    WHERE r.id=$1 AND s.code=$2 AND s.presentation_id=$3 AND r.closed_at IS NULL AND s.ended_at IS NULL FOR UPDATE OF r")
 
-;; Connection Id String -> (or Id #f)
+;; Connection Id String -> (or Option #f)
 ;; finds the normalized word already submitted to this run
-(define-query (find-word-option c run-id word) #:maybe-value
-  "SELECT id FROM run_options WHERE poll_run_id=$1 AND label=$2")
+(define-query (find-word-option c run-id word) #:maybe-row row->option
+  "SELECT id, idx, label, exclusive FROM run_options WHERE poll_run_id=$1 AND label=$2")
 
 ;; Connection Id -> Natural
 ;; gives the position of the next word in the run
 (define-query (next-word-position c run-id) #:value
   "SELECT coalesce(max(idx)+1, 0) FROM run_options WHERE poll_run_id=$1")
 
-;; Connection Id String Id String CloudWord -> (or [Listof Id] 'poll-not-open 'invalid)
+;; A WordSubmission is a (word-submission Option [Listof Id]).
+;; interp. the accepted word, and all response ids of its participant.
+(struct word-submission (option option-ids) #:transparent)
+
+;; Connection Id String Id String CloudWord -> (or WordSubmission 'poll-not-open 'invalid)
 ;; adds a distinct word to a participant's ballot, idempotently; checks their cap inside the run lock
 (define (submit-word! c run-id code pid participant word)
   (with-handlers ([reject? reject-reason])
@@ -681,13 +686,14 @@
         (define label (cloud-word-value word))
         (define existing (find-word-option c run-id label))
         (cond
-          [(member existing previous) previous]
+          [(and existing (memv (option-id existing) previous)) (word-submission existing previous)]
           [(>= (length previous) (if (word-cloud-multiple? kind) 30 1)) (reject! 'invalid)]
           [else
-           (define id (or existing (option-id (insert-run-option! c run-id (next-word-position c run-id) label #f))))
+           (define accepted (or existing (insert-run-option! c run-id (next-word-position c run-id) label #f)))
+           (define id (option-id accepted))
            (upsert-vote! c run-id participant #f)
            (unless (= 1 (insert-vote-option! c run-id participant id)) (reject! 'invalid))
-           (sort (cons id previous) <)])))))
+           (word-submission accepted (sort (cons id previous) <))])))))
 
 (define-query (run-poll-kind c run-id) #:maybe-row row->kind
   "SELECT pl.kind FROM poll_runs r JOIN polls pl ON pl.id=r.poll_id WHERE r.id=$1")

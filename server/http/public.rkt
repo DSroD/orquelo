@@ -141,7 +141,7 @@
   (submit-audience-word d req pid code audience-limit))
 
 ;; Deps Request Id String AudienceLimit -> Response
-;; records a word and synchronizes the hub with the authoritative ballot and run vocabulary
+;; records a word and publishes the committed response to the hub
 (define-endpoint (submit-audience-word d req pid code audience-limit)
   #:need [s (public-session pid code)]
   #:json [in (word-input [run-id (id)] [word (cloud-word)])]
@@ -150,11 +150,10 @@
     (λ (participant headers)
       (require-audience-seat! d pid code participant audience-limit)
       (define result (submit-word! (deps-db d) run-id code pid participant word))
-      (count-vote! (deps-metrics d) (cond [(list? result) 'ok] [(eq? result 'invalid) 'invalid] [else 'not-open]))
+      (count-vote! (deps-metrics d) (cond [(word-submission? result) 'ok] [(eq? result 'invalid) 'invalid] [else 'not-open]))
       (match result
-        [(? list? ids)
-         (define run (get-run (deps-db d) run-id))
-         (when run (after-db d (λ () (hub-apply! (deps-hub d) code (run-updated run)))))
+        [(word-submission accepted ids)
+         (after-db d (λ () (hub-apply! (deps-hub d) code (word-submitted run-id participant accepted))))
          (json-response (vote-receipt->jsexpr run-id ids) #:headers headers)]
         ['invalid (invalid! 'word "this poll does not accept more word responses")]
         [_ (api-error! 409 "poll_not_open" "this poll is not open")]))))

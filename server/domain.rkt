@@ -53,6 +53,8 @@
           [empty-ballots ballots?]
           [votes->ballots (-> (listof vote?) ballots?)]
           [ballots-cast (-> ballots? string? (listof id/c) ballots?)]
+          [ballots-add (-> ballots? string? id/c (listof option?) ballots?)]
+          [ballots-union (-> ballots? ballots? (listof option?) ballots?)]
           [ballots-choice (-> ballots? string? (or/c (listof id/c) #f))]
           [ballots-tally (-> ballots? id/c natural-number/c)]
           [ballots-voters (-> ballots? natural-number/c)]
@@ -293,6 +295,37 @@
   (match-define (ballots choices counts) b)
   (define without-old (shift-counts counts (hash-ref choices participant '()) sub1))
   (ballots (hash-set choices participant ids) (shift-counts without-old ids add1)))
+
+;; Ballots String [Listof Id] -> Ballots
+;; records an ordered superset of the participant's earlier choices, incrementing only new responses
+(define (ballots-extend b participant ids)
+  (match-define (ballots choices counts) b)
+  (define previous (hash-ref choices participant '()))
+  (define added (filter (λ (id) (not (memv id previous))) ids))
+  (if (null? added) b
+      (ballots (hash-set choices participant ids) (shift-counts counts added add1))))
+
+;; Ballots String Id [Listof Option] -> Ballots
+;; appends one response to the participant's ballot in option index order, idempotently
+(define (ballots-add b participant id options)
+  (define previous (or (ballots-choice b participant) '()))
+  (if (memv id previous) b
+      (ballots-extend b participant (sort (cons id previous) < #:key (option-indexer options)))))
+
+;; [Listof Option] -> (Id -> Natural)
+;; an index lookup for ordering selections within the given run
+(define (option-indexer options)
+  (define indices (for/hasheqv ([o options]) (values (option-id o) (option-idx o))))
+  (λ (id) (hash-ref indices id)))
+
+;; Ballots Ballots [Listof Option] -> Ballots
+;; merges append-only ballots from two snapshots, preserving option index order
+(define (ballots-union b other options)
+  (define index-of (option-indexer options))
+  (for/fold ([result b]) ([(participant ids) (in-hash (ballots-choices other))])
+    (define previous (or (ballots-choice result participant) '()))
+    (define combined (sort (remove-duplicates (append previous ids)) < #:key index-of))
+    (ballots-extend result participant combined)))
 
 ;; (Hash Id Natural) [Listof Id] (Natural -> Natural) -> (Hash Id Natural)
 ;; the counts with `change` applied to the count of each id; a count that reaches zero is dropped

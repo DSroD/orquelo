@@ -1,0 +1,14 @@
+{
+  "group_size": 5,
+  "runs": [
+    {
+      "run_id": 13,
+      "group_voters": 3,
+      "overall_voters": 6,
+      "options": [
+        { "option_id": 104, "group_count": 0, "overall_count": 1 },
+        { "option_id": 105, "group_count": 3, "overall_count": 5 }
+      ]
+    }
+  ]
+}

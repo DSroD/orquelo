@@ -116,6 +116,7 @@ export type SessionSnapshot = ModeratorSnapshot | EditorSnapshot;
 export interface ResultOption { id: number; idx: number; label: string; count: number }
 export interface RunResult {
   run_id: number; poll_id: number; slide: number | null; question: string; kind: PollKind;
+  multiple_responses?: boolean;
   opened_at: ISOTime; closed_at: ISOTime | null; total_voters: number; peak_audience: number | null;
   participation: number | null; median_seconds_to_vote: number | null; changed_voters: number | null;
   options: ResultOption[];
@@ -129,6 +130,21 @@ export interface SessionResults {
   };
   qa: { enabled: boolean; questions: Question[] };
   runs: RunResult[]; // oldest first
+}
+
+// Ended-session analysis (docs/api.md)
+export interface AnswerFilterResults {
+  group_size: number;
+  runs: {
+    run_id: number; group_voters: number; overall_voters: number;
+    options: { option_id: number; group_count: number; overall_count: number }[];
+  }[];
+}
+export interface PollComparisonResults {
+  paired_voters: number;
+  rows: { option_id: number; voters: number }[];
+  columns: { option_id: number; voters: number }[];
+  counts: number[][];
 }
 
 // OAuth consent and connected apps (docs/api.md)

@@ -1,0 +1,19 @@
+{
+  "run_id": 14,
+  "poll_id": 4,
+  "slide": 5,
+  "question": "What comes to mind?",
+  "kind": "word-cloud",
+  "multiple_responses": true,
+  "opened_at": "2026-11-15T10:20:00.000Z",
+  "closed_at": "2026-11-15T10:25:00.000Z",
+  "total_voters": 2,
+  "peak_audience": 4,
+  "participation": 0.5,
+  "median_seconds_to_vote": 12,
+  "changed_voters": 0,
+  "options": [
+    {"id": 106, "idx": 0, "label": "recursion", "count": 2},
+    {"id": 107, "idx": 1, "label": "lists", "count": 1}
+  ]
+}

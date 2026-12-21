@@ -190,3 +190,48 @@ describe("Audience Q&A", () => {
     expect((await screen.findByRole("textbox", { name: "Your question" }) as HTMLTextAreaElement).value).toBe("Please explain");
   });
 });
+
+describe("Audience word clouds", () => {
+  const cloud = (multiple: boolean): AudienceSnapshot => ({
+    ...multi(), poll: { run_id: 12, question: "Describe it", kind: "word-cloud", open: true, options: [], multiple_responses: multiple },
+  });
+
+  it("accepts one response and confirms before the stream catches up", async () => {
+    const snap = cloud(false);
+    const net = await open(snap, ({ method }) => method === "POST" ? { run_id: 12, option_ids: [4] } : { remember: false });
+    await user.type(screen.getByRole("textbox", { name: "Your response" }), "  Racket  ");
+    await user.click(screen.getByRole("button", { name: "Submit response" }));
+    expect(await screen.findByText("Response recorded")).toBeTruthy();
+    expect(net.posts()[0]).toEqual({ method: "POST", url: `/api/s/7/${code}/words`, body: { run_id: 12, word: "Racket" } });
+    expect(screen.queryByRole("textbox", { name: "Your response" })).toBeNull();
+    push({ ...snap, my_vote: [4] });
+    expect(await screen.findByText("Response recorded")).toBeTruthy();
+    push({ ...snap, poll: null, my_vote: null });
+    expect(await screen.findByText(/Your response was recorded\./)).toBeTruthy();
+  });
+
+  it("keeps drafts for multiple responses and retries failures", async () => {
+    const snap = cloud(true);
+    let attempts = 0;
+    const net = await open(snap, ({ method }) => {
+      if (method === "GET") return { remember: false };
+      attempts++;
+      if (attempts === 2) throw new TypeError("Failed to fetch");
+      return { run_id: 12, option_ids: attempts === 1 ? [4] : [4, 5] };
+    });
+    const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Your response" });
+    await user.type(input, "Racket");
+    await user.click(screen.getByRole("button", { name: "Submit response" }));
+    expect(await screen.findByText("1 response recorded")).toBeTruthy();
+    await user.type(input, "Scheme");
+    push({ ...snap, my_vote: [4] });
+    await vi.waitFor(() => expect(input.value).toBe("Scheme"));
+    await user.click(screen.getByRole("button", { name: "Submit response" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn’t send your response. Try again.");
+    expect(input.value).toBe("Scheme");
+    await user.click(screen.getByRole("button", { name: "Submit response" }));
+    expect(await screen.findByText("2 responses recorded")).toBeTruthy();
+    expect(input.value).toBe("");
+    expect(net.posts()[1].body).toEqual(net.posts()[2].body);
+  });
+});

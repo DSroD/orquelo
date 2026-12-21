@@ -484,19 +484,14 @@
   (csv-download (format "orquelo-~a-qa.csv" code)
                 (render-csv '("question_id" "question" "status" "created_at" "updated_at")
                             (for/list ([q (qa-state-questions (get-qa (db d) (session-id s)))])
-                              (list (qa-question-id q) (qa-csv-text (qa-question-body q)) (qa-question-status q)
+                              (list (qa-question-id q) (csv-audience-text (qa-question-body q)) (qa-question-status q)
                                     (qa-question-created-at q) (qa-question-updated-at q))))))
-
-;; String -> String
-;; keeps untrusted question text from being interpreted as a spreadsheet formula.
-(define (qa-csv-text text)
-  (if (regexp-match? #px"^(?:\\s*[=+@-]|[\t\r\n])" text) (string-append "'" text) text))
 
 (module+ test
   (require rackunit)
   (test-case "Q&A CSV treats audience text as spreadsheet data"
     (for ([text '("=HYPERLINK(\"https://example.org\")" "+1" "-1" "@SUM(A1:A2)" "  =1" "\tplain")])
-      (check-equal? (qa-csv-text text) (string-append "'" text)))
-    (check-equal? (qa-csv-text "Why is this pure?") "Why is this pure?")
-    (check-equal? (render-csv '("question") (list (list (qa-csv-text "=SUM(1,2)"))))
+      (check-equal? (csv-audience-text text) (string-append "'" text)))
+    (check-equal? (csv-audience-text "Why is this pure?") "Why is this pure?")
+    (check-equal? (render-csv '("question") (list (list (csv-audience-text "=SUM(1,2)"))))
                   "question\r\n\"'=SUM(1,2)\"\r\n")))

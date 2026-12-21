@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import type {
   ModeratorSnapshot, EditorSnapshot, ApiErrorBody, AudienceSnapshot, Me, Poll, PollRotation, Presentation, PresentationListItem, ScreenSnapshot, SessionResults, Session, Share,
-  VoteResponse, OAuthRequest, OAuthRedirect, OAuthGrant, AnswerFilterResults, PollComparisonResults,
+  RunResult, VoteResponse, OAuthRequest, OAuthRedirect, OAuthGrant, AnswerFilterResults, PollComparisonResults,
 } from "./types";
 
 const load = (n: string) =>
@@ -79,6 +79,34 @@ describe("fixtures match types.ts", () => {
       expect(Number.isInteger(position.page) && Number.isInteger(position.total)).toBe(true);
       expect(position.page).toBeGreaterThanOrEqual(1);
       expect(position.page).toBeLessThanOrEqual(position.total);
+    }
+  });
+  it("word clouds expose their configuration and reveal only counted responses", () => {
+    const poll: Poll = load("word-cloud-poll");
+    expect(poll.kind).toBe("word-cloud");
+    expect(typeof poll.multiple_responses).toBe("boolean");
+    expect(poll.options).toEqual([]);
+    expect(poll.allow_additional_answers).toBe(false);
+    const audience: AudienceSnapshot = load("word-cloud-audience");
+    expect(audience.poll?.kind).toBe("word-cloud");
+    expect(audience.poll?.multiple_responses).toBe(poll.multiple_responses);
+    expect(audience.poll?.options).toEqual([]);
+    expect(audience.my_vote?.every(isNum)).toBe(true);
+    const result: RunResult = load("word-cloud-result");
+    expect(result.kind).toBe("word-cloud");
+    expect(result.multiple_responses).toBe(true);
+    expect(result.options.every((word) => isNum(word.count))).toBe(true);
+    const revealed: ScreenSnapshot = load("word-cloud-screen");
+    const hidden: ScreenSnapshot = load("word-cloud-screen-unrevealed");
+    for (const snapshot of [revealed, hidden]) {
+      const overlay = snapshot.stage.overlay;
+      expect(overlay?.type).toBe("poll");
+      if (overlay?.type !== "poll") throw new Error("Missing poll overlay");
+      expect(overlay.kind).toBe("word-cloud");
+      if (overlay.revealed) {
+        expect(overlay.options.length).toBeGreaterThan(0);
+        expect(overlay.options.every((word) => isNum(word.count))).toBe(true);
+      } else expect(overlay.options).toEqual([]);
     }
   });
   it("editor projection excludes moderator data", () => {

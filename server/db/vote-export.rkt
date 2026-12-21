@@ -1,5 +1,5 @@
 #lang racket/base
-(require racket/contract/base racket/match db "query.rkt" "../domain.rkt")
+(require racket/contract/base racket/match db "query.rkt" "poll-kind.rkt" "../domain.rkt")
 (provide (contract-out [export-votes (-> connection? id/c (listof exported-vote?))]))
 
 ;; Vector -> ExportedVote
@@ -7,7 +7,7 @@
 (define (row->exported-vote row)
   (match-define (vector code label title rid opened pid slide question kind idx answer participant voted) row)
   (exported-vote code label title rid opened pid (if (sql-null? slide) #f slide)
-                 question kind idx answer participant voted))
+                 question (db->kind kind) idx answer participant voted))
 
 ;; Connection Id -> [Listof ExportedVote]
 ;; reads the recorded selections for a session in export order

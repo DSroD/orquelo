@@ -26,7 +26,7 @@
 ;; (exn:domain); the slide's range needs the deck, so the ops check it (check-draft-slide!)
 (define (jsexpr->poll-draft h)
   (make-poll-draft (body-draft-slide h) (hash-ref h 'question #f)
-                   (hash-ref h 'kind #f) (jsexpr->option-drafts h)
+                   (parse-kind (hash-ref h 'kind #f) (body-bool-or-default h 'multiple_responses #f)) (jsexpr->option-drafts h)
                    (body-bool-or-default h 'show_results #f) (body-bool-or-default h 'allow_additional_answers #f)))
 
 ;; JSObject -> Any
@@ -113,6 +113,7 @@
   (test-case "a poll body becomes a trusted draft"
     (define draft (jsexpr->poll-draft ok))
     (check-equal? (poll-draft-slide draft) 2)
+    (check-equal? (poll-draft-kind draft) (choice-poll 'single))
     (check-false (poll-draft-slide (jsexpr->poll-draft (hash-remove ok 'slide))))
     (check-equal? (map option-draft-label (poll-draft-options draft)) '("a" "b"))
     (check-true (poll-draft-show-results? draft)))

@@ -1,5 +1,6 @@
 <script lang="ts">
   import BarList from "../../components/BarList.svelte";
+  import WordCloud from "../../components/WordCloud.svelte";
   import { voters } from "../../lib/cockpit";
   import type { ModeratorOverlay, ModeratorSnapshot } from "../../lib/types";
 
@@ -16,7 +17,8 @@
     </button>
   </div>
   <b class="q2">{cur.question}</b>
-  <BarList options={cur.options} total={cur.total_voters} kind={cur.kind} />
+  {#if cur.kind === "word-cloud"}<WordCloud options={cur.options} />
+  {:else}<BarList options={cur.options} total={cur.total_voters} kind={cur.kind} />{/if}
 {:else}
   <p class="muted">No vote is running.</p>
 {/if}

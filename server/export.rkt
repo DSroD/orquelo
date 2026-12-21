@@ -3,6 +3,8 @@
 (require racket/contract/base racket/string racket/match "domain.rkt")
 (provide (contract-out
           [votes->csv (-> (listof exported-vote?) string?)]
+          [csv-answer (-> kind/c string? string?)]
+          [csv-audience-text (-> string? string?)]
           [csv-field (-> any/c string?)]
           [csv-line (-> list? string?)]
           [render-csv (-> list? (listof list?) string?)]))
@@ -17,7 +19,17 @@
   (render-csv export-header
               (for/list ([v (in-list votes)])
                 (match-define (exported-vote code label title rid opened pid slide question kind idx answer participant voted) v)
-                (list code label title rid opened pid slide question kind idx answer participant voted))))
+                (list code label title rid opened pid slide question (kind->string kind) idx (csv-answer kind answer) participant voted))))
+
+;; Kind String -> String
+;; prevents audience-supplied responses from becoming spreadsheet formulas
+(define (csv-answer kind answer)
+  (if (word-cloud? kind) (csv-audience-text answer) answer))
+
+;; String -> String
+;; keeps audience text from being interpreted as a spreadsheet formula
+(define (csv-audience-text text)
+  (if (regexp-match? #px"^(?:\\s*[=+@-]|[\t\r\n])" text) (string-append "'" text) text))
 
 ;; Any -> String
 ;; a cell as text: absent values are empty
@@ -49,4 +61,7 @@
   (check-equal? (csv-field "two\nlines") "\"two\nlines\"")
   (check-equal? (csv-field #f) "")
   (check-equal? (csv-field 42) "42")
+  (check-equal? (csv-answer (word-cloud 'multi) "=1+1") "'=1+1")
+  (check-equal? (csv-answer (word-cloud 'single) "recursion") "recursion")
+  (check-equal? (csv-answer (choice-poll 'single) "=1+1") "=1+1")
   (check-equal? (render-csv '("a" "b") '((1 "x,y") (2 #f))) "a,b\r\n1,\"x,y\"\r\n2,\r\n"))

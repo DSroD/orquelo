@@ -43,7 +43,7 @@
     </p>
     <p class="muted matrix-guide" id="compare-guide-{source.run_id}">
       Each cell shows the count and share of the row’s voters who also chose the column answer.
-      {#if target.kind === "multi"}Row percentages can add up to more than 100%.{/if}
+      {#if target.kind === "multi" || target.multiple_responses}Row percentages can add up to more than 100%.{/if}
     </p>
     <!-- svelte-ignore a11y_no_noninteractive_tabindex (Keyboard users need a tab stop to scroll the table.) -->
     <div class="matrix-scroll" role="region" aria-label="Scrollable answer comparison" tabindex="0">

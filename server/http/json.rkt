@@ -144,12 +144,21 @@
 ;; Option -> JSExpr
 (define (option->jsexpr o) (hasheq 'id (option-id o) 'idx (option-idx o) 'label (option-label o) 'exclusive (option-exclusive? o)))
 
+;; JSObject Kind -> JSObject
+;; includes the configuration of a word-cloud poll in its JSON representation
+(define (with-kind-config obj kind)
+  (match kind
+    [(word-cloud mode) (hash-set obj 'multiple_responses (eq? mode 'multi))]
+    [_ obj]))
+
 ;; Poll -> JSExpr
 (define (poll->jsexpr p)
-  (hasheq 'id (poll-id p) 'presentation_id (poll-presentation-id p) 'slide (or-null (poll-slide p))
-          'position (poll-position p) 'question (poll-question p) 'kind (poll-kind p)
-          'options (map option->jsexpr (poll-options p)) 'has_runs (poll-has-runs? p)
-          'allow_additional_answers (poll-allow-additional? p) 'show_results (poll-show-results? p) 'archived_at (or-null (poll-archived-at p))))
+  (with-kind-config
+   (hasheq 'id (poll-id p) 'presentation_id (poll-presentation-id p) 'slide (or-null (poll-slide p))
+           'position (poll-position p) 'question (poll-question p) 'kind (kind->string (poll-kind p))
+           'options (map option->jsexpr (poll-options p)) 'has_runs (poll-has-runs? p)
+           'allow_additional_answers (poll-allow-additional? p) 'show_results (poll-show-results? p) 'archived_at (or-null (poll-archived-at p)))
+   (poll-kind p)))
 
 ;; SessionView -> JSExpr
 (define (session-view->jsexpr v)
@@ -179,7 +188,9 @@
   (match p
     [#f 'null]
     [(audience-poll id q kind open? choices)
-     (hasheq 'run_id id 'question q 'kind kind 'open open? 'options (map choice->jsexpr choices))]))
+     (with-kind-config
+      (hasheq 'run_id id 'question q 'kind (kind->string kind) 'open open? 'options (map choice->jsexpr choices))
+      kind)]))
 
 ;; ScreenOption -> JSExpr
 ;; the count is null until revealed
@@ -196,7 +207,7 @@
      (hasheq 'type "qa" 'open open?
              'question (if question (hasheq 'id (qa-question-id question) 'text (qa-question-body question)) 'null))]
     [(screen-poll id q kind open? revealed? options total)
-     (hasheq 'type "poll" 'run_id id 'question q 'kind kind 'open open? 'revealed revealed?
+     (hasheq 'type "poll" 'run_id id 'question q 'kind (kind->string kind) 'open open? 'revealed revealed?
              'total_voters total 'options (map screen-option->jsexpr options))]))
 
 ;; (or Overlay #f) -> JSExpr
@@ -211,7 +222,7 @@
 ;; RunSummary -> JSExpr
 (define (run-summary->jsexpr r)
   (match-define (run-summary run-id poll-id q kind opened closed total) r)
-  (hasheq 'run_id run-id 'poll_id poll-id 'question q 'kind kind 'opened_at opened 'closed_at (or-null closed)
+  (hasheq 'run_id run-id 'poll_id poll-id 'question q 'kind (kind->string kind) 'opened_at opened 'closed_at (or-null closed)
           'total_voters total))
 
 ;; (or ModeratorOpenRun #f) -> JSExpr
@@ -219,7 +230,7 @@
   (match c
     [#f 'null]
     [(moderator-open-run run-id poll-id q kind opened tallies total allow-additional?)
-     (hasheq 'run_id run-id 'poll_id poll-id 'question q 'kind kind 'opened_at opened
+     (hasheq 'run_id run-id 'poll_id poll-id 'question q 'kind (kind->string kind) 'opened_at opened
              'options (map tally->jsexpr tallies) 'total_voters total 'allow_additional_answers allow-additional?)]))
 
 ;; Id JSExpr (or PollRotation #f) -> JSExpr
@@ -302,13 +313,15 @@
 
 ;; RunResult -> JSExpr
 (define (run-result->jsexpr r)
-  (hasheq 'run_id (run-result-run-id r) 'poll_id (run-result-poll-id r) 'slide (or-null (run-result-slide r))
-          'question (run-result-question r) 'kind (run-result-kind r)
+  (with-kind-config
+   (hasheq 'run_id (run-result-run-id r) 'poll_id (run-result-poll-id r) 'slide (or-null (run-result-slide r))
+          'question (run-result-question r) 'kind (kind->string (run-result-kind r))
           'opened_at (run-result-opened-at r) 'closed_at (or-null (run-result-closed-at r))
           'total_voters (run-result-total-voters r) 'peak_audience (or-null (run-result-peak-audience r))
           'participation (or-null (run-participation r)) 'median_seconds_to_vote (or-null (run-result-median-seconds r))
           'changed_voters (or-null (run-result-changed-voters r))
-          'options (map option-count->jsexpr (run-result-options r))))
+          'options (map option-count->jsexpr (run-result-options r)))
+   (run-result-kind r)))
 
 ;; SessionResults -> JSExpr
 ;; the moderator results body
@@ -394,7 +407,7 @@
 ;; one poll run: its question, times, number of voters and the count of every option
 (define (mcp-run->jsexpr r)
   (hasheq 'run_id (run-result-run-id r) 'poll_id (run-result-poll-id r) 'slide (or-null (run-result-slide r))
-          'question (run-result-question r) 'kind (run-result-kind r)
+          'question (run-result-question r) 'kind (kind->string (run-result-kind r))
           'opened_at (run-result-opened-at r) 'closed_at (or-null (run-result-closed-at r))
           'total_voters (run-result-total-voters r)
           'options (for/list ([o (run-result-options r)]) (hasheq 'label (option-count-label o) 'count (option-count-count o)))))
@@ -475,9 +488,11 @@
                   (fixture "me.json"))
     (check-equal? (me->jsexpr (user 3 "teacher@example.org" #t "Ada Teacher" "active") (limits 5242880 #f #f) 2097152)
                   (fixture "me-unlimited.json"))
-    (check-equal? (poll->jsexpr (poll 3 7 5 1 "Which are pure functions?" "multi"
+    (check-equal? (poll->jsexpr (poll 3 7 5 1 "Which are pure functions?" (choice-poll 'multi)
                                       (list (option 101 0 "square" #f) (option 102 1 "random" #f) (option 103 2 "string-append" #f)) #f #f #f #f))
                   (fixture "poll.json"))
+    (check-equal? (poll->jsexpr (poll 4 7 5 2 "What comes to mind?" (word-cloud 'multi) '() #f #t #f #f))
+                  (fixture "word-cloud-poll.json"))
     (check-equal? (session-view->jsexpr
                    (session-view (session 4 7 "abcde23456" "vwxyz76543" "Class A" 1 "2026-11-15T10:00:00.000Z" #f)
                                  "https://orquelo.com/7/abcde23456" "https://orquelo.com/screen/7/vwxyz76543"))
@@ -488,14 +503,19 @@
                     (session 4 7 "abcde23456" "vwxyz76543" "Class A" 1 "2026-11-15T10:00:00.000Z" "2026-11-15T11:30:00.000Z")
                     (presentation 7 "Intro to HtDP" 42 "2026-11-15T09:00:00.000Z" #f)
                     (results-totals 28 31 12.5 5 4)
-                    (list (run-result 12 3 5 "Which are pure functions?" "multi" "2026-11-15T10:20:00.000Z" "2026-11-15T10:25:00.000Z"
+                    (list (run-result 12 3 5 "Which are pure functions?" (choice-poll 'multi) "2026-11-15T10:20:00.000Z" "2026-11-15T10:25:00.000Z"
                                       27 30 14.5 3
                                       (list (option-count 101 0 "square" 21) (option-count 102 1 "random" 3)
                                             (option-count 103 2 "string-append" 18)))
-                          (run-result 13 4 8 "Is (random 10) pure?" "single" "2026-11-15T10:40:00.000Z" "2026-11-15T10:43:00.000Z"
+                          (run-result 13 4 8 "Is (random 10) pure?" (choice-poll 'single) "2026-11-15T10:40:00.000Z" "2026-11-15T10:43:00.000Z"
                                       24 30 9.5 1
                                       (list (option-count 104 0 "yes" 3) (option-count 105 1 "no" 21))))))
                   (fixture "results.json"))
+    (check-equal? (run-result->jsexpr
+                   (run-result 14 4 5 "What comes to mind?" (word-cloud 'multi)
+                               "2026-11-15T10:20:00.000Z" "2026-11-15T10:25:00.000Z"
+                               2 4 12 0 (list (option-count 106 0 "recursion" 2) (option-count 107 1 "lists" 1))))
+                  (fixture "word-cloud-result.json"))
     (check-equal?
      (answer-filter->jsexpr
       (answer-filter 5 (list (filtered-run 13 3 6 (list (filtered-option 104 0 1)

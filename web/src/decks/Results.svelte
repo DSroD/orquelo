@@ -3,6 +3,7 @@
   import { get } from "../lib/api";
   import Crumbs from "../components/Crumbs.svelte";
   import { formatDuration, formatParticipation, formatSeconds, NONE } from "../lib/results";
+  import WordCloud from "../components/WordCloud.svelte";
   import { slug } from "../lib/slug";
   import { localDateTime, localTime } from "../lib/time";
   import type { AnswerFilterResults, ResultOption, RunResult, SessionResults } from "../lib/types";
@@ -18,7 +19,7 @@
   let filtered = $state.raw<AnswerFilterResults | null>(null);
   let filterError = $state("");
   const byRunId = $derived(new Map(filtered?.group_size ? filtered.runs.map((run) => [run.run_id, run]) : []));
-  const canFilter = $derived(data?.session.ended_at != null && (data.runs.length > 1 || data.runs.some((run) => run.kind === "multi")));
+  const canFilter = $derived(data?.session.ended_at != null && (data.runs.length > 1 || data.runs.some((run) => run.kind === "multi" || run.multiple_responses)));
 
   async function applyFilter(choice: Filter | null) {
     filter = choice;
@@ -124,6 +125,7 @@
           <span title={r.median_seconds_to_vote === null ? NOT_RECORDED : undefined}>median {formatSeconds(r.median_seconds_to_vote)}</span>
           <span title={r.changed_voters === null ? NOT_RECORDED : undefined}>changed {num(r.changed_voters)}</span>
         </p>
+        {#if r.kind === "word-cloud"}<WordCloud options={r.options} />{/if}
         {#if data.session.ended_at !== null && data.runs.length > 1 && r.total_voters > 0}
           <ComparePolls {code} source={r} runs={data.runs} />
         {/if}

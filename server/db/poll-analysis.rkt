@@ -32,7 +32,7 @@
   "WITH targets AS (
      SELECT r.id, r.opened_at
      FROM poll_runs r JOIN polls p ON p.id = r.poll_id
-     WHERE r.session_id = $1 AND (r.id <> $2 OR p.kind = 'multi')
+     WHERE r.session_id = $1 AND (r.id <> $2 OR p.kind IN ('multi', 'word-cloud-multi'))
    ), matching AS (
      SELECT participant_id FROM vote_options WHERE poll_run_id = $2 AND option_id = $3
    ), respondents AS (

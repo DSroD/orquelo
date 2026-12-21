@@ -155,6 +155,7 @@
      [("api" "s" (integer-arg) (string-arg)) #:method "get" (public "/api/s/:pid/:code" session-info)]
      [("api" "s" (integer-arg) (string-arg) "stream") #:method "get" (public "/api/s/:pid/:code/stream" (with-audience-limit stream-public))]
      [("api" "s" (integer-arg) (string-arg) "vote") #:method "post" (public "/api/s/:pid/:code/vote" (with-audience-limit cast-vote*))]
+     [("api" "s" (integer-arg) (string-arg) "words") #:method "post" (public "/api/s/:pid/:code/words" (with-audience-limit submit-word*))]
      [("api" "s" (integer-arg) (string-arg) "qa") #:method "post" (public "/api/s/:pid/:code/qa" (with-audience-limit submit-question*))]
      ;; public, behind the presenter-only screen code
      [("api" "screen" (integer-arg) (string-arg)) #:method "get" (public "/api/screen/:pid/:screen_code" screen-info)]

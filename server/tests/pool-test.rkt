@@ -84,7 +84,7 @@
   (define c (fresh-db!))
   (define pid (new-deck! c (new-owner! c) "T" 3))
   (define code (session-code (insert-session! c pid "A" "abcde23456" "vwxyz76543")))
-  (define poll (create-poll! c pid (simple-draft #f "Q" "single" '("x" "y") #f)))
+  (define poll (create-poll! c pid (simple-draft #f "Q" (choice-poll 'single) '("x" "y") #f)))
   (open-run! c (session-id (get-session c code)) (poll-id poll))
   (define cfg (load-config (hash-set* minimal-env "DATABASE_URL" (test-db-url) "PUBLIC_BASE_URL" "http://127.0.0.1:1"
                                  "STATIC_DIR" "." "UPLOAD_DIR" "." "MIGRATIONS_DIR" (path->string migrations-dir)

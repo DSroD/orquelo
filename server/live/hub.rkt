@@ -168,6 +168,7 @@
 (define (targets s role ev)
   (match* (role ev)
     [('audience (vote-cast _ participant _)) (hash-ref (slot-voters s) participant '())]
+    [('audience (word-submitted _ participant _)) (hash-ref (slot-voters s) participant '())]
     [(_ _) (role-subs s role)]))
 
 ;; Sub Snapshot -> Boolean
@@ -385,7 +386,7 @@
   (define sess (a-session "abcde23456" "A"))
   (define pres (presentation 7 "T" 5 "t" #f))
   (define opts (list (option 1 0 "x" #f) (option 2 1 "y" #f)))
-  (define run (poll-run 12 3 "Q" "single" "t" #f opts empty-ballots #f))
+  (define run (poll-run 12 3 "Q" (choice-poll 'single) "t" #f opts empty-ballots #f))
   (define loads 0)
   (define (load code)
     (set! loads (add1 loads))
@@ -628,6 +629,61 @@
     (hub-apply! h "abcde23456" (vote-cast 12 "p1" '(1)))
     (check-equal? (unbox loads) 1))
 
+  (test-case "word submissions update only their voter and live results without reloading"
+    (define cloud (struct-copy poll-run run [kind (word-cloud 'multi)] [options '()]))
+    (define loads (box 0))
+    (define h (make-hub (db-backed (box cloud) loads)))
+    (define code "abcde23456")
+    (define a1 (hub-subscribe! h code 'audience "p1"))
+    (define a1-again (hub-subscribe! h code 'audience "p1"))
+    (define a2 (hub-subscribe! h code 'audience "p2"))
+    (define scr (hub-subscribe! h code 'screen "-"))
+    (define adm (hub-subscribe! h code 'moderator "-"))
+    (define editor (hub-subscribe! h code 'editor "-"))
+    (define subscribers (list a1 a1-again a2 scr adm editor))
+    (hub-apply! h code (run-visibility-set 12 #t))
+    (for-each drain subscribers)
+    (define first (option 1 0 "racket" #f))
+    (define second (option 2 1 "scheme" #f))
+    ;; the second word's notification arrives before the first
+    (define event (word-submitted 12 "p1" second))
+    (check-equal? (call h (λ (cache) (targets (find-slot h cache code) 'audience event)))
+                  (list a1-again a1))
+    (hub-apply! h code event)
+    (check-equal? (map (λ (sb) (length (drain sb))) subscribers) '(1 1 0 1 1 1))
+    (hub-apply! h code (word-submitted 12 "p1" first))
+    (check-equal? (map (λ (sb) (length (drain sb))) subscribers) '(1 1 0 1 1 1))
+    (check-equal? (audience-snapshot-my-vote (sub-last a1)) '(1 2))
+    (hub-apply! h code (word-submitted 12 "p2" first))
+    (check-equal? (map (λ (sb) (length (drain sb))) subscribers) '(0 0 1 1 1 1))
+    (define result (screen-stage-overlay (screen-snapshot-stage (sub-last scr))))
+    (check-equal? (screen-poll-options result) (list (screen-option 1 "racket" 2) (screen-option 2 "scheme" 1)))
+    (check-equal? (screen-poll-total-voters result) 2)
+    (hub-apply! h code event)
+    (check-equal? (map drain subscribers) (make-list 6 '()))
+    (check-equal? (unbox loads) 1))
+
+  (test-case "a word notification for an unseen run reloads once and reaches every audience member"
+    (define db-run (box #f))
+    (define loads (box 0))
+    (define h (make-hub (db-backed db-run loads)))
+    (define code "abcde23456")
+    (define a1 (hub-subscribe! h code 'audience "p1"))
+    (define a2 (hub-subscribe! h code 'audience "p2"))
+    (define adm (hub-subscribe! h code 'moderator "-"))
+    (for-each drain (list a1 a2 adm))
+    (define first (option 1 0 "racket" #f))
+    (define cloud (struct-copy poll-run run [kind (word-cloud 'multi)] [options (list first)]
+                               [votes (votes->ballots (list (vote "p1" '(1))))]))
+    (set-box! db-run cloud)
+    (hub-apply! h code (word-submitted 12 "p1" first))
+    (check-equal? (map (λ (sb) (length (drain sb))) (list a1 a2 adm)) '(1 1 1))
+    (check-equal? (audience-snapshot-my-vote (sub-last a1)) '(1))
+    (check-equal? (audience-snapshot-poll (sub-last a2)) (audience-poll 12 "Q" (word-cloud 'multi) #t '()))
+    (check-false (audience-snapshot-my-vote (sub-last a2)))
+    (check-equal? (live-open-run (hub-state h code)) cloud)
+    (check-equal? (unbox loads) 2))
+
   (test-case "lecture-ended overtaking run-opened ends on the run the database closed"
     (define db-run (box #f))
     (define loads (box 0))
@@ -672,7 +728,7 @@
     (drain a2)
     (set-box! db-run run)
     (hub-apply! h "abcde23456" (vote-cast 12 "p1" '(1)))
-    (check-equal? (audience-snapshot-poll (last (snapshots (drain a2)))) (audience-poll 12 "Q" "single" #t (list (choice 1 "x" #f) (choice 2 "y" #f)))))
+    (check-equal? (audience-snapshot-poll (last (snapshots (drain a2)))) (audience-poll 12 "Q" (choice-poll 'single) #t (list (choice 1 "x" #f) (choice 2 "y" #f)))))
   (test-case "late Q&A events reload persisted state instead of replacing newer inbox/status"
     (define q (qa-question 1 "Private" "pending" "t" "t" "p1"))
     (define old (qa-state #t #t #t 1 (list q) #t))

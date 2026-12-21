@@ -9,6 +9,7 @@
           [set-participant-choice (-> deps? request? response?)]
           [stream-public audience-handler/c]
           [cast-vote* audience-handler/c]
+          [submit-word* audience-handler/c]
           [submit-question* audience-handler/c]
           [screen-info handler/id-code/c]
           [stream-screen handler/id-code/c]
@@ -132,6 +133,29 @@
          (after-db d (λ () (hub-apply! (deps-hub d) code (vote-cast run-id participant ids))))
          (json-response (vote-receipt->jsexpr run-id ids) #:headers headers)]
         ['invalid (invalid! 'option_ids "choose valid options; an exclusive answer must be selected alone")]
+        [_ (api-error! 409 "poll_not_open" "this poll is not open")]))))
+
+;; Deps Request Id String [#:audience-limit AudienceLimit] -> Response
+;; accepts a word-cloud response from an admitted participant
+(define (submit-word* d req pid code #:audience-limit [audience-limit unlimited])
+  (submit-audience-word d req pid code audience-limit))
+
+;; Deps Request Id String AudienceLimit -> Response
+;; records a word and publishes the committed response to the hub
+(define-endpoint (submit-audience-word d req pid code audience-limit)
+  #:need [s (public-session pid code)]
+  #:json [in (word-input [run-id (id)] [word (cloud-word)])]
+  (match-define (word-input run-id word) in)
+  (with-participant d req pid code
+    (λ (participant headers)
+      (require-audience-seat! d pid code participant audience-limit)
+      (define result (submit-word! (deps-db d) run-id code pid participant word))
+      (count-vote! (deps-metrics d) (cond [(word-submission? result) 'ok] [(eq? result 'invalid) 'invalid] [else 'not-open]))
+      (match result
+        [(word-submission accepted ids)
+         (after-db d (λ () (hub-apply! (deps-hub d) code (word-submitted run-id participant accepted))))
+         (json-response (vote-receipt->jsexpr run-id ids) #:headers headers)]
+        ['invalid (invalid! 'word "this poll does not accept more word responses")]
         [_ (api-error! 409 "poll_not_open" "this poll is not open")]))))
 
 (define-endpoint (slides-pdf d req pid screen-code)

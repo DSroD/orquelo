@@ -158,6 +158,15 @@ export class Presenter {
     await this.page.getByRole("button", { name: "Save poll" }).click();
     await expect(this.item(question)).toBeVisible();
   });
+  addsWordCloud = (question: string, multiple: boolean) => step(`adds the word cloud "${question}"`, async () => {
+    await this.tab(/^Polls/).click();
+    await this.page.getByRole("button", { name: "New poll" }).click();
+    await this.page.getByLabel("Question", { exact: true }).fill(question);
+    await this.page.getByLabel("Type").selectOption("word-cloud");
+    await this.page.getByLabel("Allow multiple responses").setChecked(multiple);
+    await this.page.getByRole("button", { name: "Save poll" }).click();
+    await expect(this.item(question)).toBeVisible();
+  });
   seesPoll = (question: string, kind: "single" | "multi") => step(`sees the ${kind} poll "${question}"`, () =>
     expect(this.item(question)).toContainText(kind));
   enablesQA = () => step("allows Q&A for the deck", async () => {

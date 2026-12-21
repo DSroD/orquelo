@@ -6,7 +6,7 @@
 
   let { poll, pdf, pageCount, onsave, oncancel }: {
     poll: Poll | null; pdf: string; pageCount: number;
-    onsave: (v: { slide: number | null; question: string; kind: PollKind; options: OptionDraft[]; show_results: boolean; allow_additional_answers: boolean }) => Promise<void>;
+    onsave: (v: { slide: number | null; question: string; kind: PollKind; options: OptionDraft[]; show_results: boolean; allow_additional_answers: boolean; multiple_responses?: boolean }) => Promise<void>;
     oncancel: () => void;
   } = $props();
 
@@ -14,8 +14,9 @@
   let slide = $state<string>(init?.slide?.toString() ?? "");
   let question = $state(init?.question ?? "");
   let kind = $state<PollKind>(init?.kind ?? "single");
-  let options = $state<OptionDraft[]>(init ? init.options.map(({ label, exclusive }) => ({ label, exclusive })) : [{ label: "", exclusive: false }, { label: "", exclusive: false }]);
+  let options = $state<OptionDraft[]>(init?.options.length ? init.options.map(({ label, exclusive }) => ({ label, exclusive })) : [{ label: "", exclusive: false }, { label: "", exclusive: false }]);
   let additionalAnswers = $state(init?.allow_additional_answers ?? false);
+  let multipleResponses = $state(init?.multiple_responses ?? false);
   let showResults = $state(init?.show_results ?? false);
   const act = actions();
   // the slide the preview shows, only while the field holds a page that exists
@@ -34,8 +35,9 @@
     e.preventDefault();
     await act.run("save", () => onsave({
       slide: slide === "" ? null : Number(slide), question: question.trim(), kind,
-      options: options.filter((o) => o.label.trim()).map((o) => ({ label: o.label.trim(), exclusive: kind === "multi" && o.exclusive })),
-      allow_additional_answers: additionalAnswers,
+      options: kind === "word-cloud" ? [] : options.filter((o) => o.label.trim()).map((o) => ({ label: o.label.trim(), exclusive: kind === "multi" && o.exclusive })),
+      allow_additional_answers: kind !== "word-cloud" && additionalAnswers,
+      ...(kind === "word-cloud" ? { multiple_responses: multipleResponses } : {}),
       show_results: showResults,
     }));
   }
@@ -48,7 +50,7 @@
       <div class="bar">
         <label class="f">Slide (1–{pageCount}, empty = any)<input class="slide" type="number" min="1" max={pageCount} placeholder="any" bind:value={slide} /></label>
         <label class="f">Type
-          <select bind:value={kind}><option value="single">Single choice</option><option value="multi">Multiple choice</option></select>
+          <select bind:value={kind}><option value="single">Single choice</option><option value="multi">Multiple choice</option><option value="word-cloud">Word cloud</option></select>
         </label>
       </div>
     </div>
@@ -56,6 +58,10 @@
       {#if previewPage}<PdfSlide url={pdf} page={previewPage} />{:else}<span>shown with any slide</span>{/if}
     </figure>
   </div>
+  {#if kind === "word-cloud"}
+    <label class="check"><input type="checkbox" bind:checked={multipleResponses} /> Allow multiple responses</label>
+    <p class="muted hint">Students enter a word or short phrase. {multipleResponses ? "Each student can send up to 30 distinct responses." : "Each student can send one response."}</p>
+  {:else}
   <fieldset class="stack opts">
     <legend class="muted">Options (2–30)</legend>
     {#each options as _, i}
@@ -72,6 +78,7 @@
   {#if kind === "multi"}<p class="muted hint">An exclusive answer must be selected on its own, for example “I don’t know”.</p>{/if}
   <label class="check"><input type="checkbox" bind:checked={additionalAnswers} /> Allow additional answers during voting</label>
   <p class="muted hint">Editors can add options to the current vote. The saved poll and earlier votes stay unchanged.</p>
+  {/if}
   <label class="check"><input type="checkbox" bind:checked={showResults} /> Show results when poll starts</label>
   {#if act.error}<p class="err">{act.error}</p>{/if}
   <div class="bar">

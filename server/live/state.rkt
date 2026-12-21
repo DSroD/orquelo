@@ -33,6 +33,7 @@
           [struct poll-rotation-command ([run-id id/c] [revealed? boolean?] [action (or/c 'pause 'resume 'next)])]
           [struct overlay-set ([overlay (or/c overlay/c #f)])]
           [struct vote-cast ([run-id id/c] [participant string?] [option-ids (listof id/c)])]
+          [struct word-submitted ([run-id id/c] [participant string?] [option option?])]
           [struct lecture-ended ([at time/c])]
           [struct connections-changed ([audience natural-number/c] [screen natural-number/c])]))
 
@@ -60,7 +61,7 @@
 ;;   (slide-set Id) (run-opened PollRun Boolean) (run-closed PollRun) (run-resumed PollRun Boolean) (run-synced [Listof PollRun] Boolean)
 ;;   (run-visibility-set Id Boolean) (overlay-set (or Overlay #f))
 ;;   (poll-rotation-command Id Boolean RotationAction)
-;;   (vote-cast Id String [Listof Id]) (lecture-ended Time) (connections-changed Natural Natural)
+;;   (vote-cast Id String [Listof Id]) (word-submitted Id String Option) (lecture-ended Time) (connections-changed Natural Natural)
 ;; A QaSynced is a (qa-synced QaState): authoritative persisted Q&A state.
 (struct qa-synced (qa) #:transparent)
 ;; A RunUpdated is a (run-updated PollRun): a run whose options were extended.
@@ -78,6 +79,8 @@
 (struct poll-rotation-command (run-id revealed? action) #:transparent)
 (struct overlay-set (overlay) #:transparent)
 (struct vote-cast (run-id participant option-ids) #:transparent)
+;; A WordSubmitted is a (word-submitted Id String Option): a committed word and its participant.
+(struct word-submitted (run-id participant option) #:transparent)
 (struct lecture-ended (at) #:transparent)
 (struct connections-changed (audience screen) #:transparent)
 
@@ -85,11 +88,11 @@
 ;; is x an Event?
 (define (event? x)
   (or (qa-synced? x) (run-updated? x) (slide-set? x) (run-opened? x) (run-closed? x) (run-resumed? x) (run-synced? x) (run-visibility-set? x) (poll-rotation-command? x) (overlay-set? x)
-      (vote-cast? x) (lecture-ended? x) (connections-changed? x)))
+      (vote-cast? x) (word-submitted? x) (lecture-ended? x) (connections-changed? x)))
 
 ;; Events come from concurrent requests, so they can reach the state out of order:
 ;; run-opened, run-closed and run-resumed carry the run as the database has it (authoritative), runs are
-;; ordered by id, and an event about an older run than the current one is ignored.
+;; ordered by id. Word responses accumulate even if their events arrive after a newer run or snapshot.
 
 ;; [Listof PollRun] Boolean -> (or Overlay #f)
 ;; the overlay after a (re)load: the poll of the newest run when it is still open (results shown iff
@@ -178,6 +181,55 @@
       (set-latest-run st (record-vote (latest-run st) participant ids))
       st))
 
+;; Option [Listof Option] -> [Listof Option]
+;; inserts a word at its run-local index, even when submissions arrive out of order
+(define (insert-word word options)
+  (match options
+    ['() (list word)]
+    [(cons first rest)
+     (cond [(= (option-idx word) (option-idx first)) options]
+           [(< (option-idx word) (option-idx first)) (cons word options)]
+           [else (cons first (insert-word word rest))])]))
+
+;; PollRun String Option -> PollRun
+;; records one committed word, counting a participant's retries only once
+(define (record-word run participant word)
+  (define votes (poll-run-votes run))
+  (define id (option-id word))
+  (cond [(memv id (or (ballots-choice votes participant) '())) run]
+        [else
+         (define options (if (positive? (ballots-tally votes id)) (poll-run-options run)
+                             (insert-word word (poll-run-options run))))
+         (struct-copy poll-run run [options options] [votes (ballots-add votes participant id options)])]))
+
+;; Live Id String Option -> Live
+;; applies a word committed before closure even when a newer run is already open
+(define (submit-word st run-id participant word)
+  (define run (find-run st run-id))
+  (cond [(and run (word-cloud? (poll-run-kind run)))
+         (define updated (record-word run participant word))
+         (cond [(eq? run updated) st]
+               [(= run-id (latest-run-id st)) (set-latest-run st updated)]
+               [else (replace-run st updated)])]
+        [else st]))
+
+;; PollRun (or PollRun #f) -> PollRun
+;; merges committed word responses from both snapshots, keeping incoming lifecycle metadata
+(define (merge-cloud-run run previous)
+  (cond [(and previous (word-cloud? (poll-run-kind run)))
+         (define options (sort (remove-duplicates (append (poll-run-options run) (poll-run-options previous))
+                                                  #:key option-id) < #:key option-idx))
+         (struct-copy poll-run run [options options]
+                      [votes (ballots-union (poll-run-votes run) (poll-run-votes previous) options)])]
+        [else run]))
+
+;; Live PollRun -> Live
+;; a delayed open/resume can contribute words to a known historical run without restoring its stage
+(define (merge-known-cloud st run)
+  (define known (find-run st (poll-run-id run)))
+  (if (and known (word-cloud? (poll-run-kind known)))
+      (replace-run st (merge-cloud-run known run)) st))
+
 ;; Live Time -> Live
 ;; closes the open run, if any
 (define (close-run st at)
@@ -187,40 +239,43 @@
 
 ;; Live PollRun Boolean -> Live
 ;; opens a newer run (closing the open one, as the database did) and puts its poll overlay up;
-;; a run that is already known or older changes nothing
+;; a delayed opening can contribute words without changing the stage
 (define (open-run st run revealed?)
   (if (> (poll-run-id run) (or (latest-run-id st) -1))
       (let ([closed (close-run st (poll-run-opened-at run))])
         (with-overlay (struct-copy live closed [runs (cons run (live-runs closed))])
                       (poll-overlay (poll-run-id run) revealed?)))
-      st))
+      (merge-known-cloud st run)))
 
 ;; Live PollRun Boolean -> Live
-;; the authoritative closed run replaces its earlier self (it holds every committed vote);
+;; the authoritative closed run replaces its earlier self, preserving any later word submissions;
 ;; a newer run is adopted as by open-run; an unknown older one is ignored
 (define (close-run-with st run revealed?)
-  (if (find-run st (poll-run-id run))
-      (replace-run st run)
+  (define previous (find-run st (poll-run-id run)))
+  (if previous
+      (replace-run st (merge-cloud-run run previous))
       (open-run st run revealed?)))
 
 ;; Live PollRun Boolean -> Live
 ;; the authoritative reopened run replaces the latest one (open again, votes kept) and its poll
-;; overlay goes up; a newer run is adopted as by open-run; an older one is ignored
+;; overlay goes up; word responses are merged even for an older run without changing its stage
 (define (resume-run st run revealed?)
   (define latest (or (latest-run-id st) -1))
-  (cond [(= (poll-run-id run) latest) (with-overlay (replace-run st run) (poll-overlay (poll-run-id run) revealed?))]
+  (cond [(= (poll-run-id run) latest) (with-overlay (set-latest-run st (merge-cloud-run run (latest-run st))) (poll-overlay (poll-run-id run) revealed?))]
         [(> (poll-run-id run) latest) (open-run st run revealed?)]
-        [else st]))
+        [else (merge-known-cloud st run)]))
 
 ;; Live [Listof PollRun] Boolean -> Live
 ;; adopts the database's runs when they are at least as new as ours: they hold every committed vote
-;; and every run, so the history is complete again. A newer current run puts its poll overlay up.
+;; and every run, so the history is complete again. Preserve any already-delivered word submissions.
+;; A newer current run puts its poll overlay up.
 (define (adopt-runs st runs revealed?)
   (match runs
     [(cons run _) #:when (>= (poll-run-id run) (or (latest-run-id st) -1))
      (define newer? (> (poll-run-id run) (or (latest-run-id st) -1)))
      (struct-copy live (if newer? (with-overlay st (poll-overlay (poll-run-id run) revealed?)) st)
-                  [runs runs])]
+                  [runs (for/list ([r runs])
+                          (if (word-cloud? (poll-run-kind r)) (merge-cloud-run r (find-run st (poll-run-id r))) r))])]
     [_ st]))
 
 ;; Live Id Boolean -> Live
@@ -256,6 +311,7 @@
 ;; applied after their database commit but may overtake each other on the way to the hub:
 ;;  - a vote for a run newer than ours: its run-opened is still on the way. Dropping the vote
 ;;    would lose it from the live counts, so the hub reloads instead of guessing;
+;;  - a word submitted to any unknown run: a committed response can still arrive after a newer run;
 ;;  - a run-opened for an older run we don't hold: it lost the race to a newer one, and
 ;;    only the database's run list puts it back into the history;
 ;;  - lecture-ended: it carries only a time, and the run it closes may be one we have not
@@ -267,6 +323,7 @@
   (and (not (live-ended? st))
        (match ev
          [(vote-cast run-id _ _) (> run-id (or (latest-run-id st) -1))]
+         [(word-submitted run-id _ _) (not (find-run st run-id))]
          [(run-opened run _) (and (not (find-run st (poll-run-id run)))
                                   (< (poll-run-id run) (or (latest-run-id st) -1)))]
          [(lecture-ended _) #t]
@@ -298,7 +355,7 @@
     [_ #:when (live-ended? st) st]
     [(slide-set n) (struct-copy live st [stage (struct-copy stage (live-stage st) [slide n])])]
     [(qa-synced qa) (adopt-qa st qa)]
-    [(run-updated run) (replace-run st run)]
+    [(run-updated run) (replace-run st (merge-cloud-run run (find-run st (poll-run-id run))))]
     [(run-opened run revealed?) (open-run st run revealed?)]
     [(run-closed run) (close-run-with st run #f)]
     [(run-resumed run revealed?) (resume-run st run revealed?)]
@@ -307,6 +364,7 @@
     [(poll-rotation-command id revealed? action) (rotate-poll st id revealed? action)]
     [(overlay-set overlay) (show-overlay st overlay)]
     [(vote-cast run-id participant ids) (cast st run-id participant ids)]
+    [(word-submitted run-id participant word) (submit-word st run-id participant word)]
     [(lecture-ended at) (struct-copy live (close-run st at) [ended-at at] [qa (struct-copy qa-state (live-qa st) [open? #f])])]))
 
 ;; Live QaState -> Live
@@ -340,13 +398,16 @@
 
 ;; PollRun -> AudiencePoll
 (define (audience-poll-of run)
-  (audience-poll (poll-run-id run) (poll-run-question run) (poll-run-kind run) (run-open? run) (choices run)))
+  (audience-poll (poll-run-id run) (poll-run-question run) (poll-run-kind run) (run-open? run)
+                 (if (word-cloud? (poll-run-kind run)) '() (choices run))))
 
 ;; PollRun Boolean -> [Listof ScreenOption]
-;; the options with their counts, which stay hidden (#f) until revealed
+;; choices keep their counts hidden (#f) until revealed; words also keep their labels hidden
 (define (screen-options run revealed?)
-  (for/list ([t (tallies run)])
-    (screen-option (tally-id t) (tally-label t) (and revealed? (tally-count t)))))
+  (if (and (word-cloud? (poll-run-kind run)) (not revealed?))
+      '()
+      (for/list ([t (tallies run)])
+        (screen-option (tally-id t) (tally-label t) (and revealed? (tally-count t))))))
 
 ;; PollRun Boolean -> ScreenPoll
 (define (screen-poll-of run revealed?)
@@ -461,7 +522,7 @@
   (match ev
     [(? connections-changed?) '(moderator)]
     [(or (? slide-set?) (? run-visibility-set?) (? poll-rotation-command?) (? overlay-set?)) '(screen moderator)]
-    [(or (? qa-synced?) (? run-updated?) (? vote-cast?) (? run-opened?) (? run-closed?) (? run-resumed?) (? run-synced?) (? lecture-ended?)) all-roles]))
+    [(or (? qa-synced?) (? run-updated?) (? vote-cast?) (? word-submitted?) (? run-opened?) (? run-closed?) (? run-resumed?) (? run-synced?) (? lecture-ended?)) all-roles]))
 
 (module+ test
   (require rackunit racket/runtime-path json "../http/json.rkt")
@@ -475,7 +536,7 @@
   (define pres (presentation 7 "Intro to HtDP" 42 "2026-11-15T09:00:00.000Z" #f))
   (define opts (list (option 101 0 "square" #f) (option 102 1 "random" #f) (option 103 2 "string-append" #f)))
   (define (run #:id [id 12] #:votes [votes '()] #:closed [closed #f])
-    (poll-run id 3 "Which are pure functions?" "multi" "2026-11-15T10:20:00.000Z" closed opts (votes->ballots votes) #f))
+    (poll-run id 3 "Which are pure functions?" (choice-poll 'multi) "2026-11-15T10:20:00.000Z" closed opts (votes->ballots votes) #f))
   (define idle (initial-state sess pres '() #f aud-url scr-url))
   (define (st-with-run . evs) (for/fold ([s idle]) ([e (cons (run-opened (run) #f) evs)]) (step s e)))
   (define (cast-vote s p ids [id 12]) (step s (vote-cast id p ids)))
@@ -510,6 +571,75 @@
     (check-equal? (js fixture-state 'screen "x") (fixture "screen-unrevealed.json"))
     (check-equal? (js (step fixture-state (overlay-set (qr-overlay))) 'screen "x") (fixture "screen-qr.json"))
     (check-equal? (js fixture-state 'moderator "x") (fixture "moderator.json")))
+
+  (test-case "word-cloud projections keep other participants' words private until reveal"
+    (define cloud-run
+      (poll-run 13 4 "What comes to mind?" (word-cloud 'multi) "2026-11-15T10:20:00.000Z" #f
+                (list (option 104 0 "recursion" #f) (option 105 1 "lists" #f))
+                (votes->ballots (list (vote "p0" '(104)) (vote "p1" '(104 105)))) #f))
+    (define hidden (initial-state sess pres (list cloud-run) #f aud-url scr-url))
+    (define revealed (step hidden (run-visibility-set 13 #t)))
+    (check-equal? (js hidden 'audience "p0") (fixture "word-cloud-audience.json"))
+    (check-equal? (js revealed 'audience "p0") (js hidden 'audience "p0"))
+    (check-equal? (hash-ref (js hidden 'audience "p2") 'my_vote) 'null)
+    (check-equal? (js hidden 'screen "x") (fixture "word-cloud-screen-unrevealed.json"))
+    (check-equal? (js revealed 'screen "x") (fixture "word-cloud-screen.json"))
+    (check-equal? (counts-of (open-js-overlay hidden)) '(2 1)))
+
+  (define empty-cloud
+    (poll-run 13 4 "What comes to mind?" (word-cloud 'multi) "2026-11-15T10:20:00.000Z" #f '() empty-ballots #f))
+  (define early-word (option 105 0 "recursion" #f))
+  (define late-word (option 104 1 "lists" #f))
+  (define (cloud-state) (step idle (run-opened empty-cloud #t)))
+
+  (test-case "word events accumulate in index order and repeated submissions are idempotent"
+    (define late (word-submitted 13 "p0" late-word))
+    (define early (word-submitted 13 "p0" early-word))
+    (define s (step (step (cloud-state) late) early))
+    (define voted (step s (word-submitted 13 "p1" early-word)))
+    (check-equal? (poll-run-options (latest-run voted)) (list early-word late-word))
+    (check-equal? (hash-ref (js voted 'audience "p0") 'my_vote) '(105 104))
+    (check-equal? (counts-of (open-js-overlay voted)) '(2 1))
+    (check-equal? (open-js voted 'total_voters) 2)
+    (check-equal? (step voted late) voted))
+
+  (test-case "word events can overtake close, resume, sync and a newer run"
+    (define early (word-submitted 13 "p0" early-word))
+    (define late (word-submitted 13 "p1" late-word))
+    (define first (step (cloud-state) early))
+    (define closed (step first (run-closed (struct-copy poll-run empty-cloud [closed-at "t1"]))))
+    (check-false (live-run-open? closed))
+    (define resumed (step (step closed late) (run-resumed empty-cloud #t)))
+    (check-true (live-run-open? resumed))
+    (check-equal? (counts-of (open-js-overlay resumed)) '(1 1))
+    (define synced (step resumed (run-synced (list empty-cloud) #t)))
+    (check-equal? (counts-of (open-js-overlay synced)) '(1 1))
+    (define newer (open-another first 14))
+    (define delayed (step newer late))
+    (check-equal? (poll-run-options (find-run delayed 13)) (list early-word late-word))
+    (check-equal? (ballots-voters (poll-run-votes (find-run delayed 13))) 2)
+    (check-equal? (latest-run delayed) (latest-run newer))
+    (check-equal? (live-overlay delayed) (live-overlay newer)))
+
+  (test-case "word snapshots merge overlapping and disjoint ballots"
+    (define known (step (step (cloud-state) (word-submitted 13 "p0" late-word))
+                        (word-submitted 13 "p1" early-word)))
+    (define incoming (struct-copy poll-run empty-cloud
+                                  [options (list early-word)]
+                                  [votes (votes->ballots (list (vote "p0" '(105)) (vote "p1" '(105))))]))
+    (define merged (step known (run-resumed incoming #t)))
+    (check-equal? (hash-ref (js merged 'audience "p0") 'my_vote) '(105 104))
+    (check-equal? (hash-ref (js merged 'audience "p1") 'my_vote) '(105))
+    (check-equal? (counts-of (open-js-overlay merged)) '(2 1))
+    (check-equal? (step merged (run-opened empty-cloud #t)) merged))
+
+  (test-case "word events sync only when their run is missing"
+    (define early (word-submitted 13 "p0" early-word))
+    (check-true (sync-needed? idle early))
+    (check-true (sync-needed? (open-another idle 14) early))
+    (check-false (sync-needed? (cloud-state) early))
+    (check-false (sync-needed? (open-another (cloud-state) 14) early))
+    (check-equal? (event-affects early) all-roles))
 
   (test-case "idle state"
     (check-false (latest-run idle))

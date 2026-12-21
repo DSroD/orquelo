@@ -21,6 +21,7 @@
                             (listof string?))]
           [body-distinct-ints (-> hash? symbol? (listof id/c))]
           [body-question-text (-> hash? symbol? question-text?)]
+          [body-cloud-word (-> hash? symbol? cloud-word?)]
           [form-text (-> (listof binding?) symbol? natural-number/c natural-number/c string?)]
           [form-count (-> (listof binding?) symbol? natural-number/c natural-number/c natural-number/c)]
           [form-file (-> (listof binding?) symbol? input-port?)]))
@@ -45,6 +46,10 @@
 ;; JSObject Symbol -> QuestionText
 ;; parses a question into normalized, bounded domain text
 (define (body-question-text h key) (make-question-text (hash-ref h key #f)))
+
+;; JSObject Symbol -> CloudWord
+;; parses a normalized, bounded word-cloud response
+(define (body-cloud-word h key) (make-cloud-word (hash-ref h key #f)))
 
 ;; JSObject Symbol Natural Natural String -> String
 ;; like body-string, but an absent key gives the default

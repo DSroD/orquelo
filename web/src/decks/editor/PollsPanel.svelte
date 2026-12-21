@@ -57,7 +57,7 @@
               <span class="tag">{pl.kind}</span>{#if pl.allow_additional_answers}<span class="tag">live additions</span>{/if}{#if pl.has_runs}<span class="tag" title="It has been run, so its options are fixed">locked</span>{/if}
             </span>
             <b>{pl.question}</b>
-            <span class="muted opts">{pl.options.map((o) => o.label).join(" · ")}</span>
+            <span class="muted opts">{pl.kind === "word-cloud" ? (pl.multiple_responses ? "Multiple responses" : "One response") : pl.options.map((o) => o.label).join(" · ")}</span>
           </div>
           {#if canEdit}<div class="ctl">
             <span class="links">

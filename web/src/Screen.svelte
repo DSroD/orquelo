@@ -6,6 +6,7 @@
   import ScreenQuestion from "./components/ScreenQuestion.svelte";
   import PdfSlide from "./components/PdfSlide.svelte";
   import ProjectorPoll from "./components/ProjectorPoll.svelte";
+  import ProjectorWordCloud from "./components/ProjectorWordCloud.svelte";
   import Qr from "./components/Qr.svelte";
 
   let { pid, code }: { pid: number; code: string } = $props();
@@ -53,7 +54,11 @@
     {#if overlay}
       {#if overlay.type === "poll"}
         {#key `${overlay.run_id}:${overlay.revealed}`}
-          <ProjectorPoll poll={overlay} joinUrl={snap.join_url} {rotation} {reportPage} />
+          {#if overlay.kind === "word-cloud"}
+            <ProjectorWordCloud poll={overlay} joinUrl={snap.join_url} {reportPage} />
+          {:else}
+            <ProjectorPoll poll={overlay} joinUrl={snap.join_url} {rotation} {reportPage} />
+          {/if}
         {/key}
       {:else if overlay.type === "qa"}
         <section class="qa-screen">

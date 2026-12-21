@@ -1,8 +1,10 @@
-/** Percent per count. single: largest-remainder (sums to 100 when total>0); multi: plain rounding. */
-export function percents(counts: number[], total: number, kind: "single" | "multi"): number[] {
+import type { PollKind } from "./types";
+
+/** Percent per count. Single choice uses largest-remainder; other kinds use plain rounding. */
+export function percents(counts: number[], total: number, kind: PollKind): number[] {
   if (total <= 0) return counts.map(() => 0);
   const raw = counts.map((c) => (c / total) * 100);
-  if (kind === "multi") return raw.map(Math.round);
+  if (kind !== "single") return raw.map(Math.round);
   const floors = raw.map(Math.floor);
   let left = 100 - floors.reduce((s, n) => s + n, 0);
   const order = raw

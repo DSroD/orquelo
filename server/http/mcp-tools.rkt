@@ -23,10 +23,10 @@
 ;; such as the slide being within the page count, are the ops'
 (struct poll-in (id draft))
 
-;; Id (or Natural #f) String Kind (Listof OptionDraft) Boolean Boolean -> PollIn
+;; Id (or Natural #f) String String (Listof OptionDraft) Boolean Boolean [Boolean] -> PollIn
 ;; the arguments of create_poll and replace_poll, the content validated as a PollDraft
-(define (poll-args id slide question kind options show-results? allow-additional?)
-  (poll-in id (make-poll-draft slide question kind options show-results? allow-additional?)))
+(define (poll-args id slide question kind options show-results? allow-additional? [multiple? #f])
+  (poll-in id (make-poll-draft slide question (parse-kind kind multiple?) options show-results? allow-additional?)))
 
 ;; A ShowIn is a (show-in Id Boolean): the poll and whether opening it shows its results
 (struct show-in (poll-id show?))
@@ -48,7 +48,7 @@
 
 (define-tool (get-deck ctx)
   #:title "Get a deck"
-  #:description "Shows one deck: title, page_count (slides are numbered 1..page_count), qa_enabled, your access, and a flat list of its polls. Each poll has an id, the slide it is attached to (null = none), question, kind (single or multi), its options and has_runs (a poll that was ever opened cannot be replaced, only duplicated). disabled is true when the deck's edition has switched it off (only its owner can still read it). Live sessions and their join codes are not shown."
+  #:description "Shows one deck: title, page_count (slides are numbered 1..page_count), qa_enabled, your access, and a flat list of its polls. Each poll has an id, the slide it is attached to (null = none), question, kind (single, multi or word-cloud), its options and has_runs (a poll that was ever opened cannot be replaced, only duplicated). disabled is true when the deck's edition has switched it off (only its owner can still read it). Live sessions and their join codes are not shown."
   #:scope "decks" #:read-only
   #:args [id (values [deck-id (integer 1 max-id)])]
   (match-define (mcp-ctx d me) ctx)
@@ -59,15 +59,16 @@
 
 (define-tool (create-poll ctx)
   #:title "Create a poll"
-  #:description "Adds a poll to a deck. slide is the slide number it appears on (1..page_count of the deck), or null for a poll that is not tied to a slide. kind is single (one answer) or multi (several). Give 2 to 30 options; an exclusive option must be chosen alone and needs kind multi. show_results makes the results appear on the screen as soon as the poll is opened. Returns the new poll."
+  #:description "Adds a poll to a deck. slide is the slide number it appears on (1..page_count of the deck), or null for a poll that is not tied to a slide. kind is single (one answer), multi (several), or word-cloud (text responses; give empty options and use multiple_responses to allow several words per student). For choice polls give 2 to 30 options; an exclusive option must be chosen alone and needs kind multi. show_results makes the results appear on the screen as soon as the poll is opened. Returns the new poll."
   #:scope "decks"
   #:args [in (poll-args [deck-id (integer 1 max-id)]
                       [slide (nullable (integer 1 100000))]
                       [question (string 1 max-question-length)]
-                      [kind (one-of "single" "multi")]
-                      [options (array (object make-option-draft [label (string 1 max-label-length)] [exclusive (optional-boolean #f)]) min-options max-options)]
+                      [kind (one-of "single" "multi" "word-cloud")]
+                      [options (array (object make-option-draft [label (string 1 max-label-length)] [exclusive (optional-boolean #f)]) 0 max-options)]
                       [show-results (optional-boolean #f)]
-                      [allow-additional-answers (optional-boolean #f)])]
+                      [allow-additional-answers (optional-boolean #f)]
+                      [multiple-responses (optional-boolean #f)])]
   (poll->jsexpr (op-create-poll (mcp-ctx-deps ctx) (mcp-ctx-user ctx) (poll-in-id in) (poll-in-draft in))))
 
 (define-tool (replace-poll ctx)
@@ -77,10 +78,11 @@
   #:args [in (poll-args [poll-id (integer 1 max-id)]
                       [slide (nullable (integer 1 100000))]
                       [question (string 1 max-question-length)]
-                      [kind (one-of "single" "multi")]
-                      [options (array (object make-option-draft [label (string 1 max-label-length)] [exclusive (optional-boolean #f)]) min-options max-options)]
+                      [kind (one-of "single" "multi" "word-cloud")]
+                      [options (array (object make-option-draft [label (string 1 max-label-length)] [exclusive (optional-boolean #f)]) 0 max-options)]
                       [show-results (optional-boolean #f)]
-                      [allow-additional-answers (optional-boolean #f)])]
+                      [allow-additional-answers (optional-boolean #f)]
+                      [multiple-responses (optional-boolean #f)])]
   (poll->jsexpr (op-replace-poll (mcp-ctx-deps ctx) (mcp-ctx-user ctx) (poll-in-id in) (poll-in-draft in))))
 
 (define-tool (delete-poll ctx)

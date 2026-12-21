@@ -1,6 +1,6 @@
 #lang racket/base
 ;; Pure derivations over session results: participation and the aggregated results CSV.
-(require racket/contract/base racket/list "domain.rkt")
+(require racket/contract/base racket/list "domain.rkt" "export.rkt")
 (provide (contract-out
           [run-participation (-> run-result? (or/c real? #f))]
           [average-participation (-> (listof run-result?) (or/c real? #f))]
@@ -47,14 +47,14 @@
     (define p (run-participation r))
     (list (session-code s) (session-label s) title (run-result-run-id r) (run-result-opened-at r)
           (run-result-closed-at r) (run-result-poll-id r) (run-result-slide r) (run-result-question r)
-          (run-result-kind r) (option-count-idx o) (option-count-label o) (option-count-count o)
+          (kind->string (run-result-kind r)) (option-count-idx o) (csv-answer (run-result-kind r) (option-count-label o)) (option-count-count o)
           (percent (option-count-count o) (run-result-total-voters r)) (run-result-total-voters r)
           (run-result-peak-audience r) (and p (fraction->string p)) (run-result-median-seconds r))))
 
 (module+ test
   (require rackunit)
   (define (a-run #:voters [voters 27] #:peak [peak 30] #:options [options '()])
-    (run-result 12 3 5 "Q?" "multi" "t0" "t1" voters peak 14.5 3 options))
+    (run-result 12 3 5 "Q?" (choice-poll 'multi) "t0" "t1" voters peak 14.5 3 options))
   (define opts (list (option-count 101 0 "sq" 21) (option-count 102 1 "rnd" 0)))
   (define sess (session 4 7 "abcde23456" "vwxyz76543" "Class A" 1 "t" #f))
   (define pres (presentation 7 "Deck" 3 "t" #f))

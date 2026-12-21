@@ -19,6 +19,7 @@
           [struct show-results-input ([show-results? boolean?])]
           [struct participant-choice-input ([remember? boolean?])]
           [struct vote-input ([run-id id/c] [option-ids (listof id/c)])]
+          [struct word-input ([run-id id/c] [word cloud-word?])]
           [struct upload-input ([title string?] [page-count id/c] [pdf input-port?])]
           [struct login-input ([email string?] [password string?])]
           [struct password-change-input ([current string?] [new string?])]
@@ -48,6 +49,8 @@
 (struct share-input (edit? moderate? copy? results?))
 ;; A VoteInput is a (vote-input Id [Listof Id]): the run voted on and the options picked.
 (struct vote-input (run-id option-ids))
+;; A WordInput is a (word-input Id CloudWord): a response to an open word cloud.
+(struct word-input (run-id word))
 ;; An UploadInput is an (upload-input String Id InputPort): title, page count and the PDF bytes.
 (struct upload-input (title page-count pdf))
 
